@@ -23,6 +23,7 @@ import 'ui/model_recovery.dart';
 import 'services/shared_step.dart';
 import 'attention/attention.dart';
 import 'people_recall/people_recall.dart';
+import 'work_mode/work_mode.dart';
 import 'attention_feedback/attention_feedback.dart';
 import 'ui/shared_step_panel.dart';
 
@@ -74,11 +75,21 @@ class _PetHomeState extends State<PetHome> {
   bool _hasNewStep = false;
   final _attention = Attention();
   final _recall = PeopleRecall.local();
+  late final _work = WorkMode(_recall.file);
   late final _policy = AttentionPolicy(File('${PetConfig.instance.file.parent.path}/local-reminders.json'));
   bool get _interacting => !mounted || _typing || _inputVisible || _bubbleVisible || _petMenuAt != null;
 
   Future<bool> _localOpportunity(DateTime now, bool returned, int? switches) async {
-    if (!_shared.paired || _interacting) return false;
+    if (_interacting || _sleeping || !PetConfig.instance.proactiveEnabled) return false;
+    if (_policy.allows(AttentionReason.work, now)) {
+      final nudge = _work.reminder(now);
+      if (nudge != null && _work.enabled) {
+        _policy.record(AttentionReason.work, now);
+        _say(nudge);
+        return true;
+      }
+    }
+    if (!_shared.paired) return false;
     final id = _shared.leaseId;
     final reason = _attention.candidate(now, lease: id, available: !_sleeping, returned: returned, switches: switches);
     if (reason == null || !_policy.allows(reason,now)) return false;
@@ -169,6 +180,7 @@ class _PetHomeState extends State<PetHome> {
         _autoFitToModel(x, y, w, h, shrink: shrink);
     // 主动链路：数据 -> 触发引擎 -> AI -> 气泡
     _triggers.onProactive = _proactive;
+    _triggers.allowContext = () => _work.enabled;
     _triggers.onLocalOpportunity = _localOpportunity;
     _triggers.isInteracting = () => _interacting;
     // 休眠省电：空闲休眠时暂停一切 LLM 调用，唤醒后自然问候
@@ -503,62 +515,31 @@ class _PetHomeState extends State<PetHome> {
     }
   }
 
-  Future<void> _greet() async {
-    _say('（打个招呼…）');
-    _bubbleTimer?.cancel();
-    if (mounted) setState(() => _typing = true);
-    PetLog.i('app: greet start');
-    String accumulated = '';
-    final reply = await _ai.chat(
-      '早上好/晚上好，简单打个招呼就好，两三句话。可以自然地提到你观察到的用户状态（比如正在用什么、今天活跃了多久），但别生硬报数。${_dataCorpus()}',
-      systemPrompt: _systemPrompt,
-      onDelta: (d) {
-        accumulated += d;
-        _queueBubbleText(accumulated);
-      },
-    );
-    final complete = _ai.lastRequestCompleted;
-    PetLog.i('app: greet reply len=${reply.length}');
-    if (!complete) {
-      final partial = reply.isNotEmpty ? reply : accumulated;
-      _say(partial.isEmpty ? '回复中断了。' : '$partial\n\n（回复中断，未保存为完整对话）');
-      return;
-    }
-    final text = reply.isNotEmpty
-        ? reply
-        : (accumulated.isNotEmpty ? accumulated : '嗨，我在呢。今天过得怎么样？');
-    PetMemory.instance.record('assistant', text);
-    _say(text);
-    _kurisu.motion('tap_body');
-  }
+  Future<void> _greet() => _automaticReply('简单自然地问候用户，限两句话。', greeting: true);
 
-  Future<void> _proactive(String prompt) async {
-    if (_typing || !_aiActive) return;
-    _say('（${PetConfig.instance.assistantName}想找你说话…）');
+  Future<void> _proactive(String prompt) => _automaticReply(prompt);
+
+  Future<void> _automaticReply(String prompt, {bool greeting = false}) async {
+    if (_typing || !_aiActive || _sleeping) return;
+    final allowContext = _work.enabled;
+    final cfg = PetConfig.instance;
+    if (!greeting && !cfg.proactiveEnabled) return;
     _bubbleTimer?.cancel();
-    if (mounted) setState(() => _typing = true);
-    PetLog.i('app: proactive prompt=$prompt');
-    String accumulated = '';
-    final reply = await _ai.chat(
-      '$prompt${_dataCorpus()}',
-      systemPrompt: _systemPrompt,
-      onDelta: (d) {
-        accumulated += d;
-        _queueBubbleText(accumulated);
-      },
+    setState(() => _typing = true);
+    // Automatic messages use isolated requests. Never stream a pending work
+    // reply into the bubble before checking the current switch again.
+    final reply = await _ai.auxiliaryClient().rawChat(
+      system: allowContext ? _systemPrompt : '你是${cfg.assistantName}。只简短问候或关心生活。不要提及工作、任务、应用和过往对话。',
+      user: allowContext ? '$prompt${_dataCorpus()}' : prompt,
     );
-    final complete = _ai.lastRequestCompleted;
-    PetLog.i('app: proactive reply len=${reply.length}');
-    if (!complete) {
-      final partial = reply.isNotEmpty ? reply : accumulated;
-      _say(partial.isEmpty ? '回复中断了。' : '$partial\n\n（回复中断，未保存为完整对话）');
+    if (!mounted) return;
+    setState(() => _typing = false);
+    if (!_work.mayDeliver(startedWithWork: allowContext) || _sleeping ||
+        _inputVisible || (!greeting && !cfg.proactiveEnabled)) {
       return;
     }
-    final text = reply.isNotEmpty
-        ? reply
-        : (accumulated.isNotEmpty ? accumulated : '在忙吗？');
-    PetMemory.instance.record('assistant', text);
-    _say(text);
+    if (reply.isEmpty && !greeting) return;
+    _say(reply.isEmpty ? '你好呀。' : reply);
     _kurisu.motion('tap_body');
   }
 

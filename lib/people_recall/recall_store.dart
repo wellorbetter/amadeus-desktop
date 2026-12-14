@@ -37,22 +37,45 @@ class RecallStore {
       ? null
       : db.select('SELECT * FROM recall_people WHERE id=?', [id]).firstOrNull;
 
+  Row? pendingWork() => db.select(
+    """SELECT id,summary FROM recall_scoped WHERE work=1 AND
+    historical=0 AND task=1 AND done=0 ORDER BY at DESC,id DESC LIMIT 1""",
+  ).firstOrNull;
+
+  List<Row> workReview(DateTime at) {
+    final day = at.toLocal();
+    final since = DateTime(day.year, day.month, day.day - 6);
+    return db.select(
+      """SELECT id,at,summary,historical,task,done FROM recall_scoped WHERE work=1
+      AND historical=0 AND ((at>=? AND at<=?) OR (task=1 AND done=0))
+      ORDER BY (task=1 AND done=0) DESC,at DESC,id DESC LIMIT 12""",
+      [since.millisecondsSinceEpoch, at.millisecondsSinceEpoch],
+    );
+  }
+
   List<Row> events(
     int person,
     String keyword, {
     required bool tasks,
     required bool history,
+    required bool work,
   }) {
+    final scoped = db
+        .select(
+          "SELECT 1 FROM sqlite_master WHERE type='view' AND name='recall_scoped'",
+        )
+        .isNotEmpty;
+    if (!scoped && work) return [];
     return db.select(
       """SELECT id,at,summary,historical,task,done
-          FROM recall_events WHERE person=? AND (instr(summary,?) OR instr(raw,?))
+          FROM ${scoped ? 'recall_scoped' : 'recall_events'} WHERE person=? ${scoped ? 'AND work=?' : ''} AND (instr(summary,?) OR instr(raw,?))
           ${tasks
           ? 'AND task=1 AND done=0 AND historical=0'
           : history
           ? ''
           : 'AND historical=0'}
           ORDER BY at DESC,id DESC LIMIT 5""",
-      [person, keyword, keyword],
+      [person, if (scoped) work, keyword, keyword],
     );
   }
 }

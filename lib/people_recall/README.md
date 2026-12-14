@@ -18,6 +18,10 @@
 
 [本机会话](people_recall.dart) 只处理意图、指代、过期和展示。[查询层](recall_store.dart) 统一以只读方式打开人物库，每次请求重新核对权限，结束后关闭连接。参见[会话边界](docs/am-11/SPEC.md)和[实施计划](docs/am-11/PLAN.md)。
 
+## 查询范围
+
+默认查询生活事件。明确用“回忆 工作 示例角色”选择该次工作查询，追问沿用当前范围。“工作小结”可在关闭推送时主动查阅。参见[工作模式](../work_mode/README.md)。
+
 ## 测试
 
 在 Flutter 项目目录运行 `flutter test --no-pub test/people_recall_test.dart`。仅用合成样本，实际设备和外部运行时另验。
