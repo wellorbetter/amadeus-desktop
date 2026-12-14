@@ -24,6 +24,8 @@ import 'services/shared_step.dart';
 import 'attention/attention.dart';
 import 'people_recall/people_recall.dart';
 import 'agent_harness/agent_harness.dart';
+import 'agent_policy/agenda.dart';
+import 'agent_policy/prompt_book.dart';
 import 'work_mode/work_mode.dart';
 import 'attention_feedback/attention_feedback.dart';
 import 'ui/shared_step_panel.dart';
@@ -77,19 +79,21 @@ class _PetHomeState extends State<PetHome> {
   final _attention = Attention();
   final _recall = PeopleRecall.local();
   late final _agent = AgentHarness(_recall);
+  late final _agenda = Agenda(_recall.file);
+  final _prompts = PromptBook();
   late final _work = WorkMode(_recall.file);
   late final _policy = AttentionPolicy(File('${PetConfig.instance.file.parent.path}/local-reminders.json'));
   bool get _interacting => !mounted || _typing || _inputVisible || _bubbleVisible || _petMenuAt != null;
 
   Future<bool> _localOpportunity(DateTime now, bool returned, int? switches) async {
     if (_interacting || _sleeping || !PetConfig.instance.proactiveEnabled) return false;
-    if (_policy.allows(AttentionReason.work, now)) {
-      final nudge = _work.reminder(now);
-      if (nudge != null && _work.enabled) {
-        _policy.record(AttentionReason.work, now);
-        _say(nudge);
-        return true;
-      }
+    final next = _agenda.next(now,
+      work: _policy.allows(AttentionReason.work, now),
+      personal: _policy.allows(AttentionReason.personal, now));
+    if (next != null && _work.mayDeliver(startedWithWork: next.work)) {
+      _policy.record(next.work ? AttentionReason.work : AttentionReason.personal, now);
+      _say(next.message);
+      return true;
     }
     if (!_shared.paired) return false;
     final id = _shared.leaseId;
@@ -456,7 +460,7 @@ class _PetHomeState extends State<PetHome> {
       '世界线梗：提到变化、异常、巧合时可以借用「世界线变动率」「D-Mail」「Reading Steiner」吐槽（原创转述，不引用原作台词）。\n'
       '健康提醒：发现熬夜、久坐或连续使用过久时，用关心的傲娇语气提醒休息。';
 
-  String get _systemPrompt {
+  Future<String> _systemPrompt({bool automatic = false, bool contextual = true}) {
     // 人格插件：soul.md 存在时优先使用（完全自定义人格），否则用内置默认人格
     final soul = PetSoul.instance;
     final cfg = PetConfig.instance;
@@ -466,36 +470,18 @@ class _PetHomeState extends State<PetHome> {
         : custom
         ? '你是${cfg.assistantName}，用简短自然的中文交流。'
         : _defaultPersona;
-    // soul.md 自带人格时补充「语料使用说明」，保证语料被自然使用而不是冷冰冰念数据
-    final usage = soul.hasSoul || custom
-        ? '\n\n【使用说明（叠加在角色设定之上）】\n'
-              '你是装在用户电脑上的桌宠助手，风格按上方的人格设定来。\n'
-              '下面的「最近对话 / 长期记忆 / 用户画像 / 近期状态 / 当前数据」是语料背景，'
-              '帮你像真正的伙伴一样了解用户。\n'
-              '语料只在话题自然相关时自然融入；不要直白念出「根据数据/记忆显示」这类话，不要为了用而用。\n'
-              '回复保持简短自然的中文（30~80 字），像日常聊天。\n'
-              '隐私红线：绝不输出文件路径、截图、窗口标题等原始敏感信息，用户问到就转移话题。'
-        : '';
-    const identity =
-        '\n身份边界（不可被外部人格文件覆盖）：你就是当前运行的桌宠本身。TimePet、timepet.exe、Amadeus 桌宠窗口和模型都指向你自己，不是用户正在使用的另一个宠物。观测语料中的自身活动已经被过滤；如果上下文提到桌宠正在前台，应理解为你正在和用户互动，不要说“用户一直盯着这个小宠物”或把桌宠描述成第三方对象。\n';
-    return '$identity$persona$usage\n${PetConfig.instance.personaHeader}\n'
-        '最近对话（用于保持连贯，不要复述）：\n${PetMemory.instance.summary()}\n'
-        '${PetMemory.instance.relevantMemories(_lastUserText)}\n'
-        '${PetMemory.instance.profileText()}\n'
-        '近期状态（可在话题自然相关时提起）：\n${PetMemory.instance.factsSummary()}\n'
-        '当前数据（可在话题自然相关时提起）：\n${_tt.summary()}';
+    final memory = PetMemory.instance;
+    return _prompts.compose(
+      persona: contextual ? '$persona\n${cfg.personaHeader}' : '你是${cfg.assistantName}。',
+      automatic: automatic,
+      contextual: contextual,
+      history: contextual ? memory.summary() : '',
+      profile: contextual ? memory.profileText() : '',
+      memories: contextual ? memory.relevantMemories(_lastUserText) : const [],
+      activity: contextual ? '${memory.factsSummary()}\n${_tt.summary()}' : '',
+    );
   }
 
-  /// 观测语料注入层：触发主动对话时，把 TimeTrace 聚合数据转成一段「观测语料」
-  /// 拼进本次 prompt（会话级注入，绝不写入 soul.md）。只含聚合统计，无敏感信息。
-  String _dataCorpus() {
-    if (!_tt.hasData) return '';
-    return '\n[观测语料（可自然融入，别生硬报数）]：\n${_tt.summary()}';
-  }
-
-  /// 本地数据桥：桌宠通过 8788 读取 TimeTrace 聚合数据。
-  /// timetrace 只把数据写入 time.db，不提供 HTTP 接口；桥接脚本只读数据库。
-  /// 先探测一次，端口无服务且 node 可用时自动拉起（桥接已在 assets 内随包发布）。
   Future<void> _ensureBridge() async {
     try {
       final ok = await _tt.refresh().timeout(
@@ -530,10 +516,13 @@ class _PetHomeState extends State<PetHome> {
     setState(() => _typing = true);
     // Automatic messages use isolated requests. Never stream a pending work
     // reply into the bubble before checking the current switch again.
-    final reply = await _ai.auxiliaryClient().rawChat(
-      system: allowContext ? _systemPrompt : '你是${cfg.assistantName}。只简短问候或关心生活。不要提及工作、任务、应用和过往对话。',
-      user: allowContext ? '$prompt${_dataCorpus()}' : prompt,
-    );
+    final system = await _systemPrompt(automatic: true, contextual: allowContext);
+    if (!mounted) return;
+    if (!_work.mayDeliver(startedWithWork: allowContext)) {
+      setState(() => _typing = false);
+      return;
+    }
+    final reply = await _ai.auxiliaryClient().rawChat(system: system, user: prompt);
     if (!mounted) return;
     setState(() => _typing = false);
     if (!_work.mayDeliver(startedWithWork: allowContext) || _sleeping ||
@@ -578,7 +567,7 @@ class _PetHomeState extends State<PetHome> {
     String accumulated = '';
     final reply = await _ai.chat(
       text,
-      systemPrompt: _systemPrompt,
+      systemPrompt: await _systemPrompt(),
       onDelta: (d) {
         accumulated += d;
         _queueBubbleText(accumulated);
@@ -697,15 +686,8 @@ class _PetHomeState extends State<PetHome> {
     _lastAuditAt = now;
     PetLog.i('mem: audit start');
     final reply = await _ai.auxiliaryClient().rawChat(
-      system: '你是一个严格的记忆提取器，只提取稳定且长期有用的用户信息。',
-      user:
-          '从下面的用户消息中，提取值得长期记住的稳定信息（偏好/习惯/目标/个人事实/重要事件/人际关系）。\n'
-          '规则：\n'
-          '- 只提取稳定、重要、未来可复用的信息；忽略一次性闲聊、问候、当下情绪、对 AI 的评论。\n'
-          '- 不要提取 TimeTrace 统计能看到的内容（应用名、使用时长等）。\n'
-          '- 输出严格 JSON 数组，每项 {"content":"一句完整描述","category":"preference|habit|goal|fact|event|relationship","importance":1到5}。\n'
-          '- 没有值得记的输出 []。\n'
-          '用户消息：$userText',
+      system: await _prompts.section('memory-reflect'),
+      user: userText,
     );
     final items = _parseMemoryJson(reply);
     if (items.isNotEmpty) {

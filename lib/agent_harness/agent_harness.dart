@@ -27,6 +27,7 @@ class LocalPlanner {
     final system = await Future.wait(
       [
         'memory-recall',
+        'daily-review',
         'work-mode',
       ].map((name) => load('assets/prompts/$name.md')),
     );

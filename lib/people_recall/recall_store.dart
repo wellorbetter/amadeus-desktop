@@ -45,14 +45,45 @@ class RecallStore {
       )
       .firstOrNull;
 
-  Row? pendingWork() => db.select(
-    """SELECT e.id,e.summary,p.name FROM recall_scoped e JOIN recall_people p ON p.id=e.person WHERE work=1 AND
-    historical=0 AND task=1 AND done=0 ORDER BY at DESC,e.id DESC LIMIT 1""",
-  ).firstOrNull;
+  Row? nextAction(DateTime now, {required bool work, required bool personal}) {
+    if (!hasAgenda) {
+      return work
+          ? db.select(
+              """SELECT e.id,e.summary,p.name,e.work,NULL AS due FROM recall_scoped e
+        JOIN recall_people p ON p.id=e.person WHERE work=1 AND historical=0 AND task=1 AND done=0 ORDER BY at DESC,e.id DESC LIMIT 1""",
+            ).firstOrNull
+          : null;
+    }
+    final tomorrow = DateTime(now.year, now.month, now.day + 2);
+    return db
+        .select(
+          """SELECT id,name,summary,work,due FROM recall_agenda
+      WHERE historical=0 AND owner='self' AND task=1 AND done=0
+      AND (due IS NULL OR due<?)
+      AND ((work=1 AND ?) OR (work=0 AND ? AND (SELECT personal_nudges FROM agent_permissions WHERE id=1)=1))
+      ORDER BY due IS NULL,due,at DESC,id DESC LIMIT 1""",
+          [tomorrow.millisecondsSinceEpoch, work, personal],
+        )
+        .firstOrNull;
+  }
+
+  bool get hasAgenda => db
+      .select(
+        "SELECT 1 FROM sqlite_master WHERE type='view' AND name='recall_agenda'",
+      )
+      .isNotEmpty;
 
   List<Row> workReview(DateTime at) {
     final day = at.toLocal();
     final since = DateTime(day.year, day.month, day.day - 6);
+    if (hasAgenda) {
+      return db.select(
+        """SELECT id,at,summary,historical,task,done,name,due,owner FROM recall_agenda WHERE work=1 AND historical=0
+      AND ((at>=? AND at<=?) OR (task=1 AND done=0))
+      ORDER BY (task=1 AND done=0) DESC,due IS NULL,due,at DESC,id DESC LIMIT 12""",
+        [since.millisecondsSinceEpoch, at.millisecondsSinceEpoch],
+      );
+    }
     return db.select(
       """SELECT e.id,at,summary,historical,task,done,p.name FROM recall_scoped e JOIN recall_people p ON p.id=e.person WHERE work=1
       AND historical=0 AND ((at>=? AND at<=?) OR (task=1 AND done=0))
@@ -82,11 +113,7 @@ class RecallStore {
         )
         .isNotEmpty;
     if (!scoped && work) return [];
-    final agenda = db
-        .select(
-          "SELECT 1 FROM sqlite_master WHERE type='view' AND name='recall_agenda'",
-        )
-        .isNotEmpty;
+    final agenda = hasAgenda;
     final view = agenda
         ? 'recall_agenda'
         : scoped

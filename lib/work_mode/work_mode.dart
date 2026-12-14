@@ -15,7 +15,7 @@ class WorkMode {
   String? reminder(DateTime now) {
     if (!enabled || now.hour < 7 || now.hour >= 23) return null;
     return RecallStore.authorized<String?>(vault, (store, _) {
-      final row = store.pendingWork();
+      final row = store.nextAction(now, work: true, personal: false);
       if (row == null) return null;
       return '工作待办 · ${row["name"]} · ${row["summary"]}〔看工作原文 ${row["id"]}〕';
     });
