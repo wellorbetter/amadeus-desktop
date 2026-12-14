@@ -92,6 +92,32 @@ class PetModel {
     return null;
   }
 
+  static List<File> installed({List<String>? roots}) => [
+    for (final path in roots ?? _roots)
+      ..._find(Directory(path), legacySuffix, depth: 6),
+  ];
+
+  static Future<void> validateEntry(String path) async {
+    final entry = File(path);
+    if (!entry.existsSync() || !path.toLowerCase().endsWith(legacySuffix)) {
+      throw ArgumentError('形象不可用，请重新导入');
+    }
+    final data = await _readModelJson(entry);
+    if (_missingReferences(data, entry.parent, entry.path).isNotEmpty) {
+      throw ArgumentError('资源不完整，请重新导入');
+    }
+  }
+
+  static Future<void> switchAppearance(PetConfig config, String path) async {
+    await validateEntry(path);
+    final old = config.modelPath;
+    config.modelPath = path;
+    if (!config.save()) {
+      config.modelPath = old;
+      throw StateError('保存失败，已保留原形象');
+    }
+  }
+
   static List<String> get _roots {
     final exeDir = File(Platform.resolvedExecutable).parent.path;
     final appData =

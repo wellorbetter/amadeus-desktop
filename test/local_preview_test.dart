@@ -33,6 +33,32 @@ void main() {
 
   tearDown(() => root.deleteSync(recursive: true));
 
+  test(
+    'installed A to B to A preserves identity and rejects missing assets',
+    () async {
+      final other = Directory('${root.path}/Other')..createSync();
+      for (final entry in package.listSync().whereType<File>()) {
+        entry.copySync('${other.path}/${entry.uri.pathSegments.last}');
+      }
+      final entries = PetModel.installed(roots: [root.path]);
+      expect(entries, hasLength(2));
+      settings.proactiveEnabled = false;
+      for (final file in [entries.first, entries.last, entries.first]) {
+        await PetModel.switchAppearance(settings, file.path);
+        final loaded = PetConfig(pathOverride: configPath)..load();
+        expect(loaded.modelPath, file.path);
+        expect(loaded.soulText, 'Example style');
+        expect(loaded.proactiveEnabled, isFalse);
+      }
+      File('${entries.last.parent.path}/texture.png').deleteSync();
+      await expectLater(
+        PetModel.switchAppearance(settings, entries.last.path),
+        throwsArgumentError,
+      );
+      expect(settings.modelPath, entries.first.path);
+    },
+  );
+
   testWidgets('existing user can open and dismiss preview without applying', (
     tester,
   ) async {

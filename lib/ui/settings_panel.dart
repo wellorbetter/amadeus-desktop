@@ -8,6 +8,7 @@ import '../services/pet_config.dart';
 import '../services/pet_db.dart';
 import '../services/pet_logger.dart';
 import '../services/pet_memory.dart';
+import '../services/pet_model.dart';
 import 'model_setup_page.dart';
 
 /// 设置页（独立设置窗口内容，Material3 简洁风格）：
@@ -175,6 +176,38 @@ class _SettingsPageState extends State<SettingsPage> {
     );
   }
 
+  Future<void> _switchAppearance() async {
+    final entries = PetModel.installed();
+    final path = await showDialog<String>(
+      context: context,
+      builder: (context) => SimpleDialog(
+        title: const Text('只换外观'),
+        children: [
+          if (entries.isEmpty)
+            const Padding(padding: EdgeInsets.all(20), child: Text('暂无形象，请先选择模型包导入。')),
+          for (final entry in entries)
+            ListTile(
+              title: Text(entry.parent.uri.pathSegments.where((s) => s.isNotEmpty).last),
+              subtitle: Text(entry.uri.pathSegments.last),
+              trailing: entry.path == cfg.modelPath ? const Icon(Icons.check) : null,
+              onTap: () => Navigator.pop(context, entry.path),
+            ),
+        ],
+      ),
+    );
+    if (!mounted || path == null) return;
+    try {
+      await PetModel.switchAppearance(cfg, path);
+      if (!mounted) return;
+      setState(() => _modelPathCtrl.text = cfg.modelPath);
+      _notifyPet();
+    } catch (_) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('无法切换，已保留原形象。请检查资源或重新导入。')),
+      );
+    }
+  }
+
   Widget _buildAppearance() {
     return _list([
       ListTile(
@@ -188,6 +221,12 @@ class _SettingsPageState extends State<SettingsPage> {
           );
           if (mounted) setState(() => _modelPathCtrl.text = cfg.modelPath);
         },
+      ),
+      ListTile(
+        leading: const Icon(Icons.style_outlined),
+        title: const Text('只换外观'),
+        subtitle: const Text('选择已安装的形象，保留名字、人格和对话。'),
+        onTap: _switchAppearance,
       ),
       _switch('深色模式', '设置窗口使用深色还是浅色主题。', cfg.darkMode, (v) {
         cfg.darkMode = v;
