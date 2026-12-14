@@ -20,6 +20,8 @@ import 'services/tt_api.dart';
 import 'ui/bubble.dart';
 import 'ui/input_bar.dart';
 import 'ui/model_recovery.dart';
+import 'services/shared_step.dart';
+import 'ui/shared_step_panel.dart';
 
 /// 牧濑红莉栖桌宠：TimeTrace 数据语料 + AI 对话 + Live2D + 主动触发。
 class KurisuPetApp extends StatelessWidget {
@@ -63,6 +65,25 @@ class _PetHomeState extends State<PetHome> {
   bool _webviewReady = false;
   bool _recoverModel = false;
   bool _inputVisible = false;
+  late final _shared = SharedStepClient(
+    File('${PetConfig.instance.file.parent.path}/shared-step.txt'),
+  );
+  bool _hasNewStep = false;
+
+  Future<void> _checkSharedStep() async {
+    if (!_shared.unseen || !PetConfig.instance.proactiveEnabled || _sleeping) return;
+    final result = await _shared.read();
+    if (!mounted || result?.status != 'open' || !_shared.unseen) return;
+    _shared.markSeen();
+    setState(() => _hasNewStep = true);
+  }
+
+  Future<void> _openSharedStep() async {
+    _inputHideTimer?.cancel();
+    setState(() => _hasNewStep = false);
+    await showDialog<void>(context: context, builder: (_) => SharedStepPanel(_shared));
+    if (mounted) _scheduleInputHide();
+  }
   Offset? _petMenuAt; // 桌宠右键菜单锚点（页面内坐标 CSS px）
   bool _firstFitDone = false;
   bool _fitBusy = false; // 贴合上报并发保护（多拍上报时串行处理）
@@ -695,6 +716,7 @@ class _PetHomeState extends State<PetHome> {
     _triggers.wake(); // 点桌宠/托盘聊两句 = 用户在场，立即唤醒
     PetLog.i('app: show input');
     setState(() => _inputVisible = true);
+    unawaited(_checkSharedStep());
     unawaited(_kurisu.setInputHitRegion(true));
     WidgetsBinding.instance.addPostFrameCallback(
       (_) => _logRegions('input-show'),
@@ -820,6 +842,19 @@ class _PetHomeState extends State<PetHome> {
             ),
           ),
           // 输入栏：交互时显示，无操作自动收起（在模型下方，不遮挡模型）
+          if (_inputVisible)
+            Positioned(
+              bottom: 76,
+              right: 12,
+              child: Badge(
+                isLabelVisible: _hasNewStep,
+                child: FilledButton.tonalIcon(
+                  onPressed: _openSharedStep,
+                  icon: const Icon(Icons.link),
+                  label: const Text('本机跟进'),
+                ),
+              ),
+            ),
           if (_inputVisible)
             Positioned(
               left: 0,
