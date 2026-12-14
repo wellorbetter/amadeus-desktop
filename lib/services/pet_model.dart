@@ -155,6 +155,7 @@ class PetModel {
     String sourcePath, {
     String? targetRoot,
     bool persistConfig = true,
+    PetConfig? config,
   }) async {
     final source = File(sourcePath);
     if (!source.existsSync()) throw ArgumentError('找不到模型文件');
@@ -194,8 +195,11 @@ class PetModel {
     }
     final imported = File('${targetDir.path}/${_fileName(source.path)}');
     if (!imported.existsSync()) throw StateError('模型复制后未找到配置文件');
-    PetConfig.instance.modelPath = imported.path;
-    if (persistConfig && !PetConfig.instance.save()) {
+    final settings = config ?? PetConfig.instance;
+    final previous = settings.modelPath;
+    settings.modelPath = imported.path;
+    if (persistConfig && !settings.save()) {
+      settings.modelPath = previous;
       if (!sameDirectory && targetDir.existsSync()) {
         await targetDir.delete(recursive: true);
       }

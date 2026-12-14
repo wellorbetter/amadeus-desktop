@@ -8,6 +8,7 @@ import '../services/pet_config.dart';
 import '../services/pet_db.dart';
 import '../services/pet_logger.dart';
 import '../services/pet_memory.dart';
+import 'model_setup_page.dart';
 
 /// 设置页（独立设置窗口内容，Material3 简洁风格）：
 /// - 三个 Tab：外观 / 对话 / 系统
@@ -176,6 +177,18 @@ class _SettingsPageState extends State<SettingsPage> {
 
   Widget _buildAppearance() {
     return _list([
+      ListTile(
+        leading: const Icon(Icons.preview_outlined),
+        title: const Text('预览并更换本机模型'),
+        subtitle: Text(cfg.modelPath.isEmpty ? '当前使用自动选择' : cfg.modelPath.split(RegExp(r'[\\/]')).last),
+        trailing: const Icon(Icons.chevron_right),
+        onTap: () async {
+          await Navigator.of(context).push<void>(
+            MaterialPageRoute(builder: (_) => ModelSetupPage(config: cfg)),
+          );
+          if (mounted) setState(() => _modelPathCtrl.text = cfg.modelPath);
+        },
+      ),
       _switch('深色模式', '设置窗口使用深色还是浅色主题。', cfg.darkMode, (v) {
         cfg.darkMode = v;
         _commit();
@@ -679,7 +692,7 @@ class _SettingsPageState extends State<SettingsPage> {
       child: ListTile(
         leading: const Icon(Icons.auto_awesome_outlined),
         title: const Text('人格内容'),
-        subtitle: Text('$preview\n影响下一次对话的角色语气，不是 TimeTrace 语料设置。'),
+        subtitle: Text('$preview\n使用远端对话时，当前生效的人格设定文字会随请求发送，模型文件留在本机。'),
         isThreeLine: true,
         trailing: TextButton(
           onPressed: () => Navigator.of(context).push(

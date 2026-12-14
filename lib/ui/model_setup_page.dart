@@ -7,18 +7,21 @@ import 'package:window_manager/window_manager.dart';
 
 import '../services/pet_model.dart';
 import '../services/pet_config.dart';
+import 'model_preview.dart';
 
 /// First-run model onboarding. It only imports a file selected by the user;
 /// it never downloads or bundles third-party model assets.
 class ModelSetupPage extends StatefulWidget {
-  const ModelSetupPage({super.key});
+  const ModelSetupPage({super.key, this.config});
+
+  final PetConfig? config;
 
   @override
   State<ModelSetupPage> createState() => _ModelSetupPageState();
 }
 
 class _ModelSetupPageState extends State<ModelSetupPage> {
-  String? _selectedPackagePath;
+  bool _previewReady = false;
   String? _selectedEntryPath;
   String? _status;
   bool _busy = false;
@@ -26,34 +29,46 @@ class _ModelSetupPageState extends State<ModelSetupPage> {
   bool _needsRestart = false;
 
   bool get _configuredPathMissing {
-    final configured = PetConfig.instance.modelPath.trim();
+    final configured = (widget.config ?? PetConfig.instance).modelPath.trim();
     return configured.isNotEmpty && !File(configured).existsSync();
   }
 
   Future<void> _pickPackage() async {
     final packagePath = await getDirectoryPath(confirmButtonText: '选择此模型包');
     if (!mounted || packagePath == null) return;
+    setState(() {
+      _busy = true;
+      _selectedEntryPath = null;
+      _previewReady = false;
+      _done = false;
+      _status = '正在检查模型包…';
+    });
     try {
       final inspected = await PetModel.inspectPackage(packagePath);
+      if (!mounted) return;
       setState(() {
-        _selectedPackagePath = packagePath;
         _selectedEntryPath = inspected.entryPath;
-        _status = '已识别完整模型包：${inspected.files} 个资源文件，可导入。';
+        _status = '共 ${inspected.files} 个文件，仅在本机预览。确认后才会更换当前形象。';
       });
     } catch (e) {
-      setState(() => _status = '模型包校验失败：$e');
+      if (mounted) setState(() => _status = '模型包校验失败：$e');
+    } finally {
+      if (mounted) setState(() => _busy = false);
     }
   }
 
   Future<void> _import() async {
-    final packagePath = _selectedPackagePath;
-    if (packagePath == null || _busy) return;
+    final entry = _selectedEntryPath;
+    if (entry == null || !_previewReady || _busy) return;
     setState(() {
       _busy = true;
       _status = '正在校验模型包及其本体、贴图、动作、表情、物理和音效…';
     });
     try {
-      final result = await PetModel.importPackage(packagePath);
+      final result = await PetModel.importFromFile(
+        entry,
+        config: widget.config,
+      );
       if (!mounted) return;
       var notified = true;
       try {
@@ -64,10 +79,11 @@ class _ModelSetupPageState extends State<ModelSetupPage> {
       } catch (_) {
         notified = false;
       }
+      if (!mounted) return;
       setState(() {
         _busy = false;
         _done = true;
-        _status = '导入完成：${result.files} 个资源文件已安装。';
+        _status = '已设为常用形象，下次启动会自动加载。已安装 ${result.files} 个资源文件。';
         _needsRestart = !notified;
       });
       if (!notified) {
@@ -82,7 +98,13 @@ class _ModelSetupPageState extends State<ModelSetupPage> {
     }
   }
 
-  Future<void> _close() => windowManager.close();
+  Future<void> _close() async {
+    if (Navigator.canPop(context)) {
+      Navigator.pop(context);
+    } else {
+      await windowManager.close();
+    }
+  }
 
   Future<void> _restart() async {
     try {
@@ -171,21 +193,18 @@ class _ModelSetupPageState extends State<ModelSetupPage> {
                           text: '不会自动下载模型，也不会把模型上传到网络',
                         ),
                         const SizedBox(height: 22),
-                        if (_selectedPackagePath != null)
-                          Container(
-                            width: double.infinity,
-                            padding: const EdgeInsets.all(12),
-                            decoration: BoxDecoration(
-                              color: scheme.surfaceContainerHighest,
-                              borderRadius: BorderRadius.circular(10),
-                            ),
-                            child: Text(
-                              '模型包：$_selectedPackagePath\n入口：${_selectedEntryPath ?? '自动识别'}',
-                              maxLines: 2,
-                              overflow: TextOverflow.ellipsis,
-                              style: const TextStyle(fontSize: 12),
-                            ),
+                        if (_selectedEntryPath case final String entry) ...[
+                          Text(
+                            '${_done ? '已应用' : '预览'} · ${File(entry).uri.pathSegments.last}',
+                            overflow: TextOverflow.ellipsis,
                           ),
+                          const SizedBox(height: 8),
+                          ModelPreview(
+                            key: ValueKey(entry),
+                            entry: File(entry),
+                            onReady: () => setState(() => _previewReady = true),
+                          ),
+                        ],
                         if (_status != null) ...[
                           const SizedBox(height: 12),
                           Text(
@@ -199,12 +218,19 @@ class _ModelSetupPageState extends State<ModelSetupPage> {
                           ),
                         ],
                         const SizedBox(height: 24),
-                        Row(
-                          mainAxisAlignment: MainAxisAlignment.end,
+                        Wrap(
+                          alignment: WrapAlignment.end,
+                          runSpacing: 8,
                           children: [
                             TextButton(
                               onPressed: _busy ? null : _close,
-                              child: const Text('稍后设置'),
+                              child: Text(
+                                _selectedEntryPath == null
+                                    ? '稍后设置'
+                                    : _done
+                                    ? '返回'
+                                    : '取消预览',
+                              ),
                             ),
                             const SizedBox(width: 10),
                             OutlinedButton.icon(
@@ -214,7 +240,7 @@ class _ModelSetupPageState extends State<ModelSetupPage> {
                             ),
                             const SizedBox(width: 10),
                             FilledButton.icon(
-                              onPressed: _selectedPackagePath == null || _busy
+                              onPressed: !_previewReady || _busy || _done
                                   ? null
                                   : _import,
                               icon: _busy
@@ -234,14 +260,6 @@ class _ModelSetupPageState extends State<ModelSetupPage> {
                             ),
                           ],
                         ),
-                        if (_done)
-                          Align(
-                            alignment: Alignment.centerRight,
-                            child: TextButton(
-                              onPressed: _close,
-                              child: const Text('关闭向导，回到桌宠'),
-                            ),
-                          ),
                         if (_done && _needsRestart)
                           Align(
                             alignment: Alignment.centerRight,

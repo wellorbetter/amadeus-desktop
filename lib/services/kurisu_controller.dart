@@ -28,7 +28,6 @@ class KurisuController {
   // 当前模型（虚拟主机 model.local 映射到模型目录）
   String? _modelFile;
   String? _modelDir;
-  String? get modelFile => _modelFile;
 
   /// 用户在桌宠上点击/触摸时回调（用于显示聊天框）。
   /// 用户在桌宠上右键时回调（参数为页面内坐标 CSS px）。
@@ -246,27 +245,22 @@ class KurisuController {
   }
 
   /// 重新解析并切换模型（模型路径配置变化后调用；无变化则跳过）。
-  Future<void> setModel() async {
+  Future<bool> setModel() async {
     final model = PetModel.resolve();
     final file = model?.file;
     final dir = model?.dir;
-    if (file == _modelFile && dir == _modelDir) return;
+    if (file == _modelFile && dir == _modelDir) return false;
     if (model != null) {
-      _modelFile = file;
-      _modelDir = dir;
       await controller.addVirtualHostNameMapping(
         'model.local',
-        dir!,
+        model.dir,
         WebviewHostResourceAccessKind.allow,
       );
-      PetLog.i('kurisu: model remapped file=$file dir=$dir');
-    } else {
-      _modelFile = null;
-      _modelDir = null;
-      PetLog.w('kurisu: model removed');
     }
-    final jsFile = _modelFile == null ? 'null' : "'$_modelFile'";
-    await _exec('window.pet && window.pet.setModel($jsFile)');
+    _modelFile = file;
+    _modelDir = dir;
+    await _exec('window.pet && window.pet.setModel(${jsonEncode(file)})');
+    return true;
   }
 
   /// 应用设置面板里的外观配置（位置/尺寸/透明度即时生效）。

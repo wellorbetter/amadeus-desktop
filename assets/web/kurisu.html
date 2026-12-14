@@ -28,17 +28,26 @@
 <div id="l2d"></div>
 <div id="fallback"></div>
 
+<script>
+  if (location.hostname === "preview.local") {
+    const policy = document.createElement("meta");
+    policy.httpEquiv = "Content-Security-Policy";
+    policy.content = "default-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src https://model.local data: blob:; connect-src https://model.local";
+    document.head.appendChild(policy);
+  }
+</script>
 <script src="vendor/live2d-widget/lib/L2Dwidget.min.js"></script>
 <script>
 (function () {
   "use strict";
 
   // 模型地址由 Flutter 注入：kurisu.html?model=<文件名>，虚拟主机 model.local 映射到模型所在目录
+  var preview = location.hostname === "preview.local";
   var MODEL_JSON = null;
   (function () {
     try {
       var m = new URLSearchParams(location.search).get("model");
-      if (m) MODEL_JSON = "https://model.local/" + m;
+      if (m) MODEL_JSON = "https://model.local/" + encodeURIComponent(m);
     } catch (_) {}
   })();
 
@@ -99,6 +108,10 @@
   // （modelScale 1.44→1、vOffset 27→10），导致重新加载后模型比例/位置漂移。
   // 从 localStorage 恢复上次外观，让 reload 前后保持一致。
   (function () {
+    if (preview) {
+      winCfg.inputReserve = 0;
+      return;
+    }
     try {
       var saved = localStorage.getItem("timepet.winCfg");
       if (saved) {
@@ -225,7 +238,10 @@
     }
     petLog("region " + tag + " " + JSON.stringify(info));
   }
-  window.addEventListener("resize", function () { reportGeometry("resize"); });
+  window.addEventListener("resize", function () {
+    if (preview && fitBounds) layoutContainer();
+    reportGeometry("resize");
+  });
   window.addEventListener("load", function () { setTimeout(function () { reportGeometry("load"); }, 500); });
 
   // 区域诊断：各绘制区域真实几何与像素状态
@@ -382,6 +398,15 @@
       w: Math.round(obj.css.w + pad * 2),
       h: Math.round(obj.css.h + pad * 2)
     };
+    if (preview) {
+      // Later measurements would include the preview transform itself.
+      fitState.active = false;
+      fitBounds = m;
+      layoutContainer();
+      reveal();
+      postPet("preview-ready");
+      return;
+    }
     // 会话内最大范围：中途扫到更小姿势不覆盖，避免窗口来回缩放
     var cur = fitState.best;
     if (!shrink && cur && cur.w * cur.h >= m.w * m.h) {
@@ -482,6 +507,15 @@
     var cw = (canvasSize && canvasSize.w) || dw;
     var ch = (canvasSize && canvasSize.h) || dh;
     if (fitBounds && fitBounds.w > 10 && fitBounds.h > 10) {
+      if (preview) {
+        var scale = Math.min(vw / fitBounds.w, vh / fitBounds.h);
+        box.style.transformOrigin = "top left";
+        box.style.transform = "scale(" + scale + ")";
+        box.style.left = ((vw - fitBounds.w * scale) / 2 - fitBounds.x * scale) + "px";
+        box.style.top = ((vh - fitBounds.h * scale) / 2 - fitBounds.y * scale) + "px";
+        box.style.bottom = "auto";
+        return true;
+      }
       // 模型水平居中、底部按 vOffset 留空；画布可能超出窗口（被裁剪）
       var left = (vw - fitBounds.w) / 2 - fitBounds.x;
       var top = vh - fitBounds.h - (winCfg.vOffset || 0) - fitBounds.y - (winCfg.inputReserve || 0);
@@ -621,7 +655,7 @@
       return;
     }
     petLog("boot-route l2d path=" + MODEL_JSON);
-    loadSoundMap();
+    if (!preview) loadSoundMap();
     bootL2d();
   }
 
@@ -653,9 +687,8 @@
     },
     // 动态切换模型（Flutter 侧在模型路径变化时调用）
     setModel: function (file) {
-      var next = file ? "https://model.local/" + file : null;
-      if (next === MODEL_JSON) return true;
-      MODEL_JSON = next;
+      // The host may now map to a different package with the same entry name.
+      MODEL_JSON = file ? "https://model.local/" + encodeURIComponent(file) : null;
       fitReported = false;
       fitBounds = null;
       try { localStorage.removeItem("timepet.fitBounds"); } catch (_) {}

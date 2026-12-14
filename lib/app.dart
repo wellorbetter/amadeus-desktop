@@ -705,9 +705,7 @@ class _PetHomeState extends State<PetHome> {
       temperature: cfg.aiTemperature,
       maxTokens: cfg.aiMaxTokens,
     );
-    final modelBefore = _kurisu.modelFile;
-    await _kurisu.setModel(); // 模型插件热切换（路径变化时）
-    final modelChanged = _kurisu.modelFile != modelBefore;
+    final modelChanged = await _kurisu.setModel();
     final scaleChanged =
         _lastModelScale != null && cfg.modelScale != _lastModelScale;
     _lastModelScale = cfg.modelScale;
