@@ -23,6 +23,7 @@ import 'ui/model_recovery.dart';
 import 'services/shared_step.dart';
 import 'attention/attention.dart';
 import 'people_recall/people_recall.dart';
+import 'agent_harness/agent_harness.dart';
 import 'work_mode/work_mode.dart';
 import 'attention_feedback/attention_feedback.dart';
 import 'ui/shared_step_panel.dart';
@@ -75,6 +76,7 @@ class _PetHomeState extends State<PetHome> {
   bool _hasNewStep = false;
   final _attention = Attention();
   final _recall = PeopleRecall.local();
+  late final _agent = AgentHarness(_recall);
   late final _work = WorkMode(_recall.file);
   late final _policy = AttentionPolicy(File('${PetConfig.instance.file.parent.path}/local-reminders.json'));
   bool get _interacting => !mounted || _typing || _inputVisible || _bubbleVisible || _petMenuAt != null;
@@ -548,7 +550,10 @@ class _PetHomeState extends State<PetHome> {
       PetLog.i('app: ask ignored while another reply is streaming');
       return;
     }
-    final local = _recall.answer(text);
+    setState(() => _typing = true);
+    final local = await _agent.answer(text);
+    if (!mounted) return;
+    setState(() => _typing = false);
     if (local != null) {
       _scheduleInputHide();
       _say(local);

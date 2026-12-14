@@ -61,12 +61,20 @@ class RecallStore {
     );
   }
 
-  List<Row> events(
-    int person,
-    String keyword, {
+  bool get localPlanning =>
+      db
+          .select('SELECT local_planning FROM agent_permissions WHERE id=1')
+          .firstOrNull?['local_planning'] ==
+      1;
+
+  List<Row> across({
+    required bool work,
     required bool tasks,
     required bool history,
-    required bool work,
+    required String keyword,
+    DateTime? since,
+    DateTime? until,
+    int? person,
   }) {
     final scoped = db
         .select(
@@ -74,16 +82,43 @@ class RecallStore {
         )
         .isNotEmpty;
     if (!scoped && work) return [];
+    final agenda = db
+        .select(
+          "SELECT 1 FROM sqlite_master WHERE type='view' AND name='recall_agenda'",
+        )
+        .isNotEmpty;
+    final view = agenda
+        ? 'recall_agenda'
+        : scoped
+        ? 'recall_scoped'
+        : 'recall_events';
+    // For short fragments such as 带票 also find 带两张票, never treat user input as a pattern.
+    final loose = RegExp(r'^[一-龥]{2,5}$').hasMatch(keyword);
+    final pattern = loose ? '%${keyword.split("").join("%")}%' : '';
     return db.select(
-      """SELECT id,at,summary,historical,task,done
-          FROM ${scoped ? 'recall_scoped' : 'recall_events'} WHERE person=? ${scoped ? 'AND work=?' : ''} AND (instr(summary,?) OR instr(raw,?))
-          ${tasks
-          ? 'AND task=1 AND done=0 AND historical=0'
-          : history
-          ? ''
-          : 'AND historical=0'}
-          ORDER BY at DESC,id DESC LIMIT 5""",
-      [person, if (scoped) work, keyword, keyword],
+      """
+      SELECT e.id,e.person,e.at,e.summary,e.historical,e.task,e.done,p.name,
+        ${agenda ? 'e.due,e.owner' : 'NULL AS due,NULL AS owner'}
+      FROM $view e JOIN recall_people p ON p.id=e.person
+      WHERE ${scoped ? 'e.work=? AND ' : ''} ${person != null ? 'e.person=? AND ' : ''}
+        (instr(e.summary,?) OR instr(e.raw,?) ${loose ? 'OR e.summary LIKE ? OR e.raw LIKE ?' : ''})
+      ${tasks ? 'AND e.task=1 AND e.done=0' : ''}
+      ${history ? '' : 'AND e.historical=0'}
+      ${since != null ? 'AND e.at>=? AND e.at<=?' : ''}
+      ORDER BY due IS NULL,due,e.at DESC,e.id DESC LIMIT ?
+    """,
+      [
+        if (scoped) work,
+        ?person,
+        keyword,
+        keyword,
+        if (loose) ...[pattern, pattern],
+        if (since != null) ...[
+          since.millisecondsSinceEpoch,
+          until!.millisecondsSinceEpoch,
+        ],
+        person == null ? 12 : 5,
+      ],
     );
   }
 }
@@ -93,15 +128,24 @@ String renderEvents(List<Row> rows, {bool showPerson = false}) {
     final date = DateTime.fromMillisecondsSinceEpoch(
       e['at'],
     ).toString().split(' ').first;
+    final owner = e.keys.contains('owner') ? e['owner'] : null;
     final status = e['historical'] == 1
         ? '已替代'
+        : owner == 'other'
+        ? '等待对方'
+        : owner == 'cancelled'
+        ? '已取消'
         : e['task'] == 0
         ? '记录'
         : e['done'] == 1
         ? '已完成'
         : '待完成';
     final who = showPerson ? '${e["name"]} · ' : '';
-    return '$who$date 记录 · $status · ${e["summary"]}〔事件 ${e["id"]}〕';
+    final due = e.keys.contains('due') ? e['due'] : null;
+    final dueText = due == null
+        ? ''
+        : ' · 约定 ${DateTime.fromMillisecondsSinceEpoch(due).toString().substring(0, 16)}';
+    return '$who$date 记录$dueText · $status · ${e["summary"]}〔事件 ${e["id"]}〕';
   });
 
   return lines.join('\n');
