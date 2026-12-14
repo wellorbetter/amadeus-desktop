@@ -22,10 +22,12 @@ class AttentionPolicy {
       final data = saved[reason.name] as Map?;
       if (data == null) continue;
       if (data['shown'] != null) shown[reason] = DateTime.parse(data['shown']);
-      if (data['resume'] != null)
+      if (data['resume'] != null) {
         resume[reason] = DateTime.parse(data['resume']);
-      if (data['rating'] != null)
+      }
+      if (data['rating'] != null) {
         choice[reason] = ReminderChoice.values.byName(data['rating']);
+      }
       penalty[reason] = data['less'] ?? 0;
     }
   }
@@ -127,8 +129,9 @@ class AttentionSettings extends StatelessWidget {
                             ],
                           ),
                         );
-                        if (choice != null && ctx.mounted)
+                        if (choice != null && ctx.mounted) {
                           update(() => policy.rate(r, choice, DateTime.now()));
+                        }
                       },
                     ),
                 ],

@@ -27,8 +27,9 @@ class Attention {
       _lease = lease;
       _since = now;
     }
-    if (lease == null || !available || now.hour < 7 || now.hour >= 23)
+    if (lease == null || !available || now.hour < 7 || now.hour >= 23) {
       return null;
+    }
     final reasons = [
       if (returned) AttentionReason.returned,
       if (now.hour < 11) AttentionReason.morning,

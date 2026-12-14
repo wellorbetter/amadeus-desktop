@@ -83,7 +83,9 @@ class _PetHomeState extends State<PetHome> {
     final current = await _shared.read();
     if (current?.status != 'open' || _shared.leaseId != id ||
         !mayInterrupt(enabled: PetConfig.instance.proactiveEnabled, asleep: _sleeping,
-          focused: false, interacting: _interacting)) return false;
+          focused: false, interacting: _interacting)) {
+      return false;
+    }
     _attention.shown(reason, now);
     _policy.record(reason,now);
     _hasNewStep = true;

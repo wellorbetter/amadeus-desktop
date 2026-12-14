@@ -22,8 +22,9 @@ Future<SharedStep?> runConfirmed(
   if (latest == null ||
       latest.id != preview.id ||
       latest.summary != preview.summary ||
-      !action.allowed(latest))
+      !action.allowed(latest)) {
     return null;
+  }
   final result = await client.read(
     confirmed: action == SharedAction.complete,
     snooze: action == SharedAction.snooze,
