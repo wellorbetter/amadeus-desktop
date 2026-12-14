@@ -15,3 +15,7 @@
 - A3　可单独检查各 SP 的装配、角色、工作边界和回顾依据。
 
 使用虚构输入运行 `flutter test --no-pub test/agent_policy_test.dart test/attention_feedback_test.dart test/work_mode_test.dart`。系统设备和实际模型另验。
+
+## 补充验证
+
+按模块整理可公开的规格和计划，执行 `node test/appearance_preview.cjs`。真实桌面预览仍需独立验证。
