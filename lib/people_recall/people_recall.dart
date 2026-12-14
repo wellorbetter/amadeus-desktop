@@ -12,11 +12,12 @@ class PeopleRecall {
   }
   final File? file;
   int? _person;
+  int? _singleEvent;
   bool _work = false;
   DateTime? _last;
   static const _hint = '\n本机回忆 · 输入“退出回忆”返回聊天';
   static final _intent = RegExp(
-    r'^(工作小结|工作总结|总结工作|回忆|查记忆|人物簿|我的目标|我的画像|#\d+)|我答应过|我和.+的约定|我跟.+约了|上次.+(约好|说过|答应)|还有什么承诺',
+    r'^(看(?:工作|生活)?(?:原文|来源)|工作小结|工作总结|总结工作|回忆|查记忆|人物簿|我的目标|我的画像|#\d+)|我答应过|我和.+的约定|我跟.+约了|上次.+(约好|说过|答应)|还有什么承诺',
   );
 
   String? answer(String input, {DateTime? now}) {
@@ -25,29 +26,44 @@ class PeopleRecall {
     if (text == '退出回忆') {
       _person = null;
       _last = null;
+      _singleEvent = null;
       _work = false;
       return '已退出本机回忆。';
     }
     if (_last == null && !_intent.hasMatch(text)) return null;
-    if (_last != null &&
-        time.difference(_last!) >= const Duration(minutes: 5)) {
-      _person = null;
-    }
-    if (_last == null ||
-        time.difference(_last!) >= const Duration(minutes: 5) ||
-        text.startsWith('回忆') ||
-        text.contains('生活')) {
-      _work = false;
-    }
+    final expired =
+        _last == null || time.difference(_last!) >= const Duration(minutes: 5);
+    if (expired) _person = null;
+    final previous = expired ? null : _singleEvent;
+    _singleEvent = null;
+    if (expired || text.startsWith('回忆') || text.contains('生活')) _work = false;
     if (text.contains('工作')) _work = true;
     _last = time;
     return RecallStore.authorized(file, (store, me) {
+          final request = RegExp(
+            r'^看(?:工作|生活)?(?:原文|来源)(?:\s*#?(\d+))?$',
+          ).firstMatch(text);
+          if (request != null) {
+            final number = request[1];
+            final id = number == null ? previous : int.tryParse(number);
+            if (id == null) return '请先查到一条记录，或在“看原文”后加上事件编号。$_hint';
+            final source = store.original(id, work: _work);
+            if (source == null) return '当前范围内没有这条记录。$_hint';
+            _person = source['person'];
+            _singleEvent = id;
+            final date = DateTime.fromMillisecondsSinceEpoch(
+              source['at'],
+            ).toString().split(' ').first;
+            final state = source['historical'] == 1 ? '已替代的原文' : '原文';
+            return '${source["name"]} · $date · $state〔事件 $id〕\n${source["raw"]}$_hint';
+          }
           if (RegExp('工作小结|工作总结|总结工作').hasMatch(text)) {
             _person = null;
             final rows = store.workReview(time);
+            if (rows.length == 1) _singleEvent = rows.single["id"];
             return rows.isEmpty
                 ? '没有匹配的工作记录。$_hint'
-                : '工作小结 · 近七天与未完成承诺（最多 12 条）\n${renderEvents(rows)}$_hint';
+                : '工作小结 · 近七天与未完成承诺（最多 12 条）\n${renderEvents(rows, showPerson: true)}$_sourceHint$_hint';
           }
           if (text.contains('我的目标') || text.contains('我的画像')) {
             return '已确认的自我画像 · ${me["profile"]}\n当前目标 · ${me["goals"]}$_hint';
@@ -90,10 +106,14 @@ class PeopleRecall {
             work: _work,
           );
           if (rows.isEmpty) return '$who\n没有匹配的已确认记录。$_hint';
-          return '$who\n${renderEvents(rows)}$_hint';
+          if (rows.length == 1) _singleEvent = rows.single["id"];
+          return '$who\n${renderEvents(rows)}$_sourceHint$_hint';
         }) ??
         _unavailable();
   }
+
+  String get _sourceHint =>
+      _singleEvent == null ? '\n输入“看来源”加事件编号核对' : '\n输入“看来源”核对';
 
   String _unavailable() {
     _person = null;

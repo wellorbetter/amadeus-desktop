@@ -17,7 +17,7 @@ class WorkMode {
     return RecallStore.authorized<String?>(vault, (store, _) {
       final row = store.pendingWork();
       if (row == null) return null;
-      return '工作待办 · ${row["summary"]}〔事件 ${row["id"]}〕';
+      return '工作待办 · ${row["name"]} · ${row["summary"]}〔看工作原文 ${row["id"]}〕';
     });
   }
 }

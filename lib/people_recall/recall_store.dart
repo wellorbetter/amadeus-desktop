@@ -37,18 +37,26 @@ class RecallStore {
       ? null
       : db.select('SELECT * FROM recall_people WHERE id=?', [id]).firstOrNull;
 
+  Row? original(int event, {required bool work}) => db
+      .select(
+        """SELECT e.id,e.person,e.at,e.raw,e.historical,p.name FROM recall_scoped e
+    JOIN recall_people p ON p.id=e.person WHERE e.id=? AND e.work=?""",
+        [event, work],
+      )
+      .firstOrNull;
+
   Row? pendingWork() => db.select(
-    """SELECT id,summary FROM recall_scoped WHERE work=1 AND
-    historical=0 AND task=1 AND done=0 ORDER BY at DESC,id DESC LIMIT 1""",
+    """SELECT e.id,e.summary,p.name FROM recall_scoped e JOIN recall_people p ON p.id=e.person WHERE work=1 AND
+    historical=0 AND task=1 AND done=0 ORDER BY at DESC,e.id DESC LIMIT 1""",
   ).firstOrNull;
 
   List<Row> workReview(DateTime at) {
     final day = at.toLocal();
     final since = DateTime(day.year, day.month, day.day - 6);
     return db.select(
-      """SELECT id,at,summary,historical,task,done FROM recall_scoped WHERE work=1
+      """SELECT e.id,at,summary,historical,task,done,p.name FROM recall_scoped e JOIN recall_people p ON p.id=e.person WHERE work=1
       AND historical=0 AND ((at>=? AND at<=?) OR (task=1 AND done=0))
-      ORDER BY (task=1 AND done=0) DESC,at DESC,id DESC LIMIT 12""",
+      ORDER BY (task=1 AND done=0) DESC,at DESC,e.id DESC LIMIT 12""",
       [since.millisecondsSinceEpoch, at.millisecondsSinceEpoch],
     );
   }
@@ -80,7 +88,7 @@ class RecallStore {
   }
 }
 
-String renderEvents(List<Row> rows) {
+String renderEvents(List<Row> rows, {bool showPerson = false}) {
   final lines = rows.map((e) {
     final date = DateTime.fromMillisecondsSinceEpoch(
       e['at'],
@@ -92,7 +100,8 @@ String renderEvents(List<Row> rows) {
         : e['done'] == 1
         ? '已完成'
         : '待完成';
-    return '$date 记录 · $status · ${e["summary"]}〔事件 ${e["id"]}〕';
+    final who = showPerson ? '${e["name"]} · ' : '';
+    return '$who$date 记录 · $status · ${e["summary"]}〔事件 ${e["id"]}〕';
   });
 
   return lines.join('\n');
