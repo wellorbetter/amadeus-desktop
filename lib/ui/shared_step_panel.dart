@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import '../services/shared_step.dart';
+import '../action_review/action_review.dart';
 import '../attention_feedback/attention_feedback.dart';
 
 class SharedStepPanel extends StatefulWidget {
@@ -21,13 +22,26 @@ class _SharedStepState extends State<SharedStepPanel> {
     if (widget.client.paired) _load();
   }
 
-  Future<void> _load({String? pair, bool complete = false}) async {
+  Future<void> _execute(SharedAction action) async {
+    final preview = step!;
+    if (!await confirmAction(context, preview, action) || !mounted) return;
+    setState(() {busy=true;step=null;error=null;});
+    final receipt = await runConfirmed(widget.client, preview, action);
+    if (!mounted) return;
+    setState(() {
+      busy=false;
+      step=receipt;
+      if(receipt==null) error='未核实执行结果，请在工作台确认状态或刷新。';
+    });
+  }
+
+  Future<void> _load({String? pair}) async {
     setState(() {
       busy = true;
       error = null;
       step = null;
     });
-    final result = await widget.client.read(pair: pair, confirmed: complete);
+    final result = await widget.client.read(pair: pair);
     if (!mounted) return;
     if (result?.status == 'open') widget.client.markSeen();
     setState(() {
@@ -61,7 +75,7 @@ class _SharedStepState extends State<SharedStepPanel> {
             if (current.status == 'open') ...[
               Text(current.summary),
               const SizedBox(height: 12),
-              Text(current.canFinish ? '确认完成后工作台将停止跟进。' : '只读 · 可在工作台处理'),
+              Text(current.canFinish || current.canSnooze ? '确认后才会更新工作台。' : '只读 · 可在工作台处理'),
             ] else
               Text(current.status == 'done' ? '已完成，不再提醒' : '已稍后，请到期再看'),
         ],
@@ -86,11 +100,9 @@ class _SharedStepState extends State<SharedStepPanel> {
           onPressed: busy ? null : () => _load(),
           child: const Text('刷新'),
         ),
-        if (step?.canFinish == true && step?.status == 'open')
-          FilledButton(
-            onPressed: () => _load(complete: true),
-            child: const Text('确认已完成'),
-          ),
+        for(final action in SharedAction.values)
+          if(step != null && action.allowed(step!))
+            FilledButton(onPressed: () => _execute(action),child: Text(action.label)),
       ] else
         FilledButton(
           onPressed: busy || !SharedStepClient.valid(code)

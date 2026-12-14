@@ -39,19 +39,20 @@ class SharedStepClient {
     if (file.existsSync()) file.deleteSync();
   }
 
-  Future<SharedStep?> read({String? pair, bool confirmed = false}) async {
+  Future<SharedStep?> read({String? pair, bool confirmed = false, bool snooze = false}) async {
     final code = pair ?? _code;
-    if (code == null || !valid(code) || pair != null && confirmed) return null;
+    if (code == null || !valid(code) || confirmed && snooze || pair != null && (confirmed || snooze)) return null;
     final parts = code.split('.');
     final client = HttpClient()
       ..connectionTimeout = const Duration(seconds: 2)
       ..findProxy = (_) => 'DIRECT';
     try {
       final url = Uri.parse('http://127.0.0.1:$port/follow/${parts.first}');
-      final request = await client.openUrl(confirmed ? 'POST' : 'GET', url);
+      final request = await client.openUrl(confirmed || snooze ? 'POST' : 'GET', url);
       request.followRedirects = false;
       request.headers.set('x-follow-key', parts.last);
       if (confirmed) request.headers.set('x-confirm', 'complete');
+      if (snooze) request.headers.set('x-confirm', 'snooze');
       final response = await request.close().timeout(
         const Duration(seconds: 3),
       );
@@ -80,6 +81,8 @@ class SharedStepClient {
         status,
         status == 'open' ? result['summary'] : '',
         result['canFinish'] == true,
+        canSnooze: result['canSnooze'] == true,
+        id: parts.first,
       );
     } on Exception {
       return null;
@@ -90,7 +93,9 @@ class SharedStepClient {
 }
 
 class SharedStep {
-  const SharedStep(this.status, this.summary, this.canFinish);
+  const SharedStep(this.status, this.summary, this.canFinish,{this.canSnooze=false,this.id=''});
+  final String id;
+  final bool canSnooze;
   final String status, summary;
   final bool canFinish;
 }
