@@ -863,6 +863,14 @@ class _PetHomeState extends State<PetHome> {
               child: PetInputBar(
                 key: _inputKey,
                 onSend: _ask,
+                spokenText: _bubbleVisible && !_typing ? _bubbleText : '',
+                onVoiceChange: (active) {
+                  if (active) {
+                    _inputHideTimer?.cancel();
+                  } else {
+                    _scheduleInputHide();
+                  }
+                },
                 // Key 缺失时也允许输入，发送后再给出凭据提示。
                 enabled: true,
                 autofocus: true,
