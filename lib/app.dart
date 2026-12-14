@@ -397,11 +397,17 @@ class _PetHomeState extends State<PetHome> {
   String get _systemPrompt {
     // 人格插件：soul.md 存在时优先使用（完全自定义人格），否则用内置默认人格
     final soul = PetSoul.instance;
-    final persona = soul.hasSoul ? soul.text : _defaultPersona;
+    final cfg = PetConfig.instance;
+    final custom = cfg.presets.containsKey(cfg.assistantName);
+    final persona = soul.hasSoul
+        ? soul.text
+        : custom
+        ? '你是${cfg.assistantName}，用简短自然的中文交流。'
+        : _defaultPersona;
     // soul.md 自带人格时补充「语料使用说明」，保证语料被自然使用而不是冷冰冰念数据
-    final usage = soul.hasSoul
+    final usage = soul.hasSoul || custom
         ? '\n\n【使用说明（叠加在角色设定之上）】\n'
-              '你是装在用户电脑上的桌宠助手，性格按上面 soul.md 的设定来。\n'
+              '你是装在用户电脑上的桌宠助手，风格按上方的人格设定来。\n'
               '下面的「最近对话 / 长期记忆 / 用户画像 / 近期状态 / 当前数据」是语料背景，'
               '帮你像真正的伙伴一样了解用户。\n'
               '语料只在话题自然相关时自然融入；不要直白念出「根据数据/记忆显示」这类话，不要为了用而用。\n'
@@ -410,7 +416,7 @@ class _PetHomeState extends State<PetHome> {
         : '';
     const identity =
         '\n身份边界（不可被外部人格文件覆盖）：你就是当前运行的桌宠本身。TimePet、timepet.exe、Amadeus 桌宠窗口和模型都指向你自己，不是用户正在使用的另一个宠物。观测语料中的自身活动已经被过滤；如果上下文提到桌宠正在前台，应理解为你正在和用户互动，不要说“用户一直盯着这个小宠物”或把桌宠描述成第三方对象。\n';
-    return '$identity$persona$usage\n'
+    return '$identity$persona$usage\n${PetConfig.instance.personaHeader}\n'
         '最近对话（用于保持连贯，不要复述）：\n${PetMemory.instance.summary()}\n'
         '${PetMemory.instance.relevantMemories(_lastUserText)}\n'
         '${PetMemory.instance.profileText()}\n'
@@ -480,7 +486,7 @@ class _PetHomeState extends State<PetHome> {
 
   Future<void> _proactive(String prompt) async {
     if (_typing || !_aiActive) return;
-    _say('（红莉栖想找你说话…）');
+    _say('（${PetConfig.instance.assistantName}想找你说话…）');
     _bubbleTimer?.cancel();
     if (mounted) setState(() => _typing = true);
     PetLog.i('app: proactive prompt=$prompt');
@@ -502,7 +508,7 @@ class _PetHomeState extends State<PetHome> {
     }
     final text = reply.isNotEmpty
         ? reply
-        : (accumulated.isNotEmpty ? accumulated : '喂，助手君，在忙吗？');
+        : (accumulated.isNotEmpty ? accumulated : '在忙吗？');
     PetMemory.instance.record('assistant', text);
     _say(text);
     _kurisu.motion('tap_body');

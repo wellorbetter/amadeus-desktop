@@ -59,6 +59,30 @@ void main() {
     },
   );
 
+  test(
+    'full presets persist and appearance alone retains the active identity',
+    () async {
+      final path = (await PetModel.inspectPackage(package.path)).entryPath;
+      settings.proactiveEnabled = false;
+      settings.presets['River'] = {'model': path, 'style': 'Quiet', 'file': ''};
+      settings.presets['Hill'] = {
+        'model': path,
+        'style': 'Curious',
+        'file': '',
+      };
+      for (final name in ['Hill', 'River']) {
+        settings.applyPreset(name);
+        await PetModel.switchAppearance(settings, path);
+        final loaded = PetConfig(pathOverride: configPath)..load();
+        expect(loaded.assistantName, name);
+        expect(loaded.personaHeader, contains(name));
+        expect(loaded.soulText, name == 'River' ? 'Quiet' : 'Curious');
+        expect(loaded.proactiveEnabled, isFalse);
+        expect(loaded.presets, hasLength(2));
+      }
+    },
+  );
+
   testWidgets('existing user can open and dismiss preview without applying', (
     tester,
   ) async {

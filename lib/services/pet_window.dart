@@ -133,7 +133,7 @@ class PetWindow {
   static Future<void> setupTray() async {
     final iconPath = await _extractTrayIcon();
     await trayManager.setIcon(iconPath);
-    await trayManager.setToolTip('TimeTrace 助手 · 牧濑红莉栖');
+    await trayManager.setToolTip('TimeTrace 助手');
     await trayManager.setContextMenu(
       Menu(
         items: [

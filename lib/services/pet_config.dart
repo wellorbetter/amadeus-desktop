@@ -63,6 +63,27 @@ class PetConfig {
   String aiApiKey = '';
   String aiBaseUrl = 'https://api.openai.com/v1';
   String aiModel = 'gpt-5.6-luna';
+  String assistantName = '助手';
+  final presets = <String, Map<String,String>>{};
+  String get personaHeader =>
+      '当前称呼为 $assistantName。人格中的经历和示例只用于表达风格，不是用户经历。历史对话中的助手称呼不改变当前身份。';
+
+  void applyPreset(String name) {
+    final preset = presets[name]!;
+    final old = (assistantName, soulText, soulFile, modelPath);
+    assistantName = name;
+    soulText = preset['style']!;
+    soulFile = preset['file']!;
+    modelPath = preset['model']!;
+    if (!save()) {
+      assistantName = old.$1;
+      soulText = old.$2;
+      soulFile = old.$3;
+      modelPath = old.$4;
+      throw StateError('未能保存预设');
+    }
+  }
+
   String soulText = '';
   String soulFile =
       ''; // 人格插件 soul.md 路径（留空自动检测 %APPDATA%/timepet/soul.md 或 exe 目录/soul.md）
@@ -252,6 +273,8 @@ class PetConfig {
       'maxTokens': aiMaxTokens,
       'soulFile': soulFile,
       'soulText': soulText,
+      'assistantName': assistantName,
+      'presets': presets,
     },
     'log': {'enabled': logEnabled, 'level': logLevel},
     'window': {
@@ -345,6 +368,15 @@ class PetConfig {
       aiMaxTokens = _number(ai['maxTokens'], 800).clamp(32, 32768).toInt();
       soulFile = ai['soulFile']?.toString() ?? '';
       soulText = ai['soulText']?.toString() ?? '';
+      assistantName = ai['assistantName']?.toString() ?? '助手';
+      presets.clear();
+      if (ai['presets'] case final Map values) {
+        for (final entry in values.entries) {
+          if (entry.value case {'style': String style, 'file': String file, 'model': String model}) {
+            presets[entry.key] = {'style': style, 'file': file, 'model': model};
+          }
+        }
+      }
     }
     final lg = json['log'];
     if (lg is Map<String, dynamic>) {

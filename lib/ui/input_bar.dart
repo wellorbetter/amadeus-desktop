@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../services/pet_config.dart';
 
 /// 桌宠输入栏：底部毛玻璃输入框。
 class PetInputBar extends StatefulWidget {
@@ -57,8 +58,8 @@ class _PetInputBarState extends State<PetInputBar> {
               autofocus: widget.autofocus,
               enabled: widget.enabled && !_busy,
               style: const TextStyle(color: Colors.white, fontSize: 13),
-              decoration: const InputDecoration(
-                hintText: '和牧濑红莉栖说点什么…',
+              decoration: InputDecoration(
+                hintText: '和${PetConfig.instance.assistantName}说点什么…',
                 hintStyle: TextStyle(color: Color(0x8899A3C7), fontSize: 13),
                 border: InputBorder.none,
                 isDense: true,

@@ -176,6 +176,56 @@ class _SettingsPageState extends State<SettingsPage> {
     );
   }
 
+  Future<void> _choosePreset() async {
+    var name = '';
+    var style = cfg.soulText;
+    final choice = await showDialog<String>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('整套预设'),
+        content: SizedBox(width: 410, child: SingleChildScrollView(child: Column(
+          mainAxisSize: MainAxisSize.min, children: [
+            for (final key in cfg.presets.keys)
+              ListTile(title: Text(key), trailing: const Text('应用'),
+                onTap: () => Navigator.pop(context, key)),
+            const Divider(),
+            const Text('保存当前外观。人格留空时沿用人格文件。远端对话会使用姓名及生效的人格文字。'),
+            TextField(decoration: const InputDecoration(labelText: '新名字'), onChanged: (v) => name = v.trim()),
+            TextFormField(initialValue: style, decoration: const InputDecoration(labelText: '说话方式'), maxLines: 4, onChanged: (v) => style = v.trim()),
+          ],
+        ))),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(context), child: const Text('取消')),
+          FilledButton(onPressed: () {
+            if (name.isEmpty || cfg.presets.containsKey(name)) {
+              ScaffoldMessenger.of(this.context).showSnackBar(const SnackBar(content: Text('请填入新的预设名')));
+              return;
+            }
+            Navigator.pop(context, name);
+          }, child: const Text('保存并应用')),
+        ],
+      ),
+    );
+    if (!mounted || choice == null) return;
+    final existing = cfg.presets.containsKey(choice);
+    final path = existing ? cfg.presets[choice]!['model']! : cfg.modelPath;
+    try {
+      if (path.isNotEmpty) await PetModel.validateEntry(path);
+      if (!mounted) return;
+      cfg.presets.putIfAbsent(choice, () => {'model': path, 'style': style, 'file': cfg.soulFile});
+      cfg.applyPreset(choice);
+      setState(() {
+        _modelPathCtrl.text = cfg.modelPath;
+        _soulTextCtrl.text = cfg.soulText;
+        _soulFileCtrl.text = cfg.soulFile;
+      });
+      _notifyPet();
+    } catch (_) {
+      if (!existing) cfg.presets.remove(choice);
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('预设未应用，请检查形象和本机存储。')));
+    }
+  }
+
   Future<void> _switchAppearance() async {
     final entries = PetModel.installed();
     final path = await showDialog<String>(
@@ -202,9 +252,11 @@ class _SettingsPageState extends State<SettingsPage> {
       setState(() => _modelPathCtrl.text = cfg.modelPath);
       _notifyPet();
     } catch (_) {
-      if (mounted) ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('无法切换，已保留原形象。请检查资源或重新导入。')),
-      );
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('无法切换，已保留原形象。请检查资源或重新导入。')),
+        );
+      }
     }
   }
 
@@ -227,6 +279,12 @@ class _SettingsPageState extends State<SettingsPage> {
         title: const Text('只换外观'),
         subtitle: const Text('选择已安装的形象，保留名字、人格和对话。'),
         onTap: _switchAppearance,
+      ),
+      ListTile(
+        leading: const Icon(Icons.badge_outlined),
+        title: Text('整套预设 · ${cfg.assistantName}'),
+        subtitle: const Text('同时切换名字、说话方式和外观，保留记忆和权限。'),
+        onTap: _choosePreset,
       ),
       _switch('深色模式', '设置窗口使用深色还是浅色主题。', cfg.darkMode, (v) {
         cfg.darkMode = v;
@@ -305,7 +363,7 @@ class _SettingsPageState extends State<SettingsPage> {
 
   Widget _buildChat() {
     return _list([
-      _switch('主动聊天', '关闭后红莉栖不会主动找你。', cfg.proactiveEnabled, (v) {
+      _switch('主动聊天', '关闭后${cfg.assistantName}不会主动找你。', cfg.proactiveEnabled, (v) {
         cfg.proactiveEnabled = v;
         _commit();
       }),
