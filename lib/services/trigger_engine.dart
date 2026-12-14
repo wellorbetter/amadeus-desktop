@@ -19,6 +19,8 @@ class TriggerEngine {
 
   /// 触发主动聊天时回调（参数为给 AI 的提示词）。
   void Function(String prompt)? onProactive;
+  Future<bool> Function(DateTime now, bool returned, int? switches)? onLocalOpportunity;
+  bool Function()? isInteracting;
 
   /// 休眠状态变化回调（true=进入休眠，false=唤醒）。
   void Function(bool sleeping)? onSleepChanged;
@@ -198,6 +200,17 @@ class TriggerEngine {
       final maxPerHour = busy ? (cfg.maxPerHour / 2).ceil() : cfg.maxPerHour;
       if (_hourCount >= maxPerHour) return;
 
+      if (isInteracting?.call() == true) return;
+      if (!idleGrowing && !focusLong && !busy && onLocalOpportunity != null) {
+        final handled = await onLocalOpportunity!(now, idleReturned,
+            hasData && cfg.triggerAppSwitchSpike ? tt.switches : null);
+        if (handled) {
+          _lastProactiveAt = now;
+          _hourCount++;
+          return;
+        }
+        if (isInteracting?.call() == true || !cfg.proactiveEnabled) return;
+      }
       final prompt = _evaluate(
         now,
         hourChanged,

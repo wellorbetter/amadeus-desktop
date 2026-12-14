@@ -21,6 +21,7 @@ import 'ui/bubble.dart';
 import 'ui/input_bar.dart';
 import 'ui/model_recovery.dart';
 import 'services/shared_step.dart';
+import 'attention/attention.dart';
 import 'ui/shared_step_panel.dart';
 
 /// 牧濑红莉栖桌宠：TimeTrace 数据语料 + AI 对话 + Live2D + 主动触发。
@@ -69,6 +70,23 @@ class _PetHomeState extends State<PetHome> {
     File('${PetConfig.instance.file.parent.path}/shared-step.txt'),
   );
   bool _hasNewStep = false;
+  final _attention = Attention();
+  bool get _interacting => !mounted || _typing || _inputVisible || _bubbleVisible || _petMenuAt != null;
+
+  Future<bool> _localOpportunity(DateTime now, bool returned, int? switches) async {
+    if (!_shared.paired || _interacting) return false;
+    final id = _shared.leaseId;
+    final reason = _attention.candidate(now, lease: id, available: !_sleeping, returned: returned, switches: switches);
+    if (reason == null) return false;
+    final current = await _shared.read();
+    if (current?.status != 'open' || _shared.leaseId != id ||
+        !mayInterrupt(enabled: PetConfig.instance.proactiveEnabled, asleep: _sleeping,
+          focused: false, interacting: _interacting)) return false;
+    _attention.shown(reason, now);
+    _hasNewStep = true;
+    _say('${reason.label} · ${reason.message}');
+    return true;
+  }
 
   Future<void> _checkSharedStep() async {
     if (!_shared.unseen || !PetConfig.instance.proactiveEnabled || _sleeping) return;
@@ -144,6 +162,8 @@ class _PetHomeState extends State<PetHome> {
         _autoFitToModel(x, y, w, h, shrink: shrink);
     // 主动链路：数据 -> 触发引擎 -> AI -> 气泡
     _triggers.onProactive = _proactive;
+    _triggers.onLocalOpportunity = _localOpportunity;
+    _triggers.isInteracting = () => _interacting;
     // 休眠省电：空闲休眠时暂停一切 LLM 调用，唤醒后自然问候
     _triggers.onSleepChanged = _onSleepChanged;
     // 设置窗口保存配置后，通过跨窗口通道通知桌宠热生效

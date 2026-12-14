@@ -18,6 +18,7 @@ class SharedStepClient {
   final int port;
   String? _code, _seen;
   bool get paired => _code != null;
+  String? get leaseId => _code?.split('.').first;
   bool get unseen => paired && _seen != _code!.split('.').first;
   static bool valid(String code) =>
       RegExp(r'^[a-f0-9]{32}\.[a-f0-9]{48}$').hasMatch(code);
