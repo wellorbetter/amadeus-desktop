@@ -19,6 +19,7 @@ import 'services/trigger_engine.dart';
 import 'services/tt_api.dart';
 import 'ui/bubble.dart';
 import 'ui/input_bar.dart';
+import 'ui/model_recovery.dart';
 
 /// 牧濑红莉栖桌宠：TimeTrace 数据语料 + AI 对话 + Live2D + 主动触发。
 class KurisuPetApp extends StatelessWidget {
@@ -60,6 +61,7 @@ class _PetHomeState extends State<PetHome> {
   bool _typing = false;
   bool _aiReady = false;
   bool _webviewReady = false;
+  bool _recoverModel = false;
   bool _inputVisible = false;
   Offset? _petMenuAt; // 桌宠右键菜单锚点（页面内坐标 CSS px）
   bool _firstFitDone = false;
@@ -189,7 +191,10 @@ class _PetHomeState extends State<PetHome> {
     await _kurisu.initialize();
     PetLog.i('app: kurisu.initialize done');
     if (!mounted) return;
-    if (PetModel.configuredPathMissing || PetModel.resolve() == null) {
+    _recoverModel = PetModel.resolve() == null || PetModel.configuredPathMissing;
+    if (_recoverModel) {
+      await _kurisu.setInputHitRegion(true);
+      if (!mounted) return;
       unawaited(PetWindow.openSettingsWindow(modelSetup: true));
     }
     setState(() => _webviewReady = true);
@@ -706,6 +711,11 @@ class _PetHomeState extends State<PetHome> {
       maxTokens: cfg.aiMaxTokens,
     );
     final modelChanged = await _kurisu.setModel();
+    final recover = PetModel.resolve() == null || PetModel.configuredPathMissing;
+    if (_recoverModel != recover) {
+      _recoverModel = recover;
+      await _kurisu.setInputHitRegion(recover || _inputVisible);
+    }
     final scaleChanged =
         _lastModelScale != null && cfg.modelScale != _lastModelScale;
     _lastModelScale = cfg.modelScale;
@@ -726,7 +736,7 @@ class _PetHomeState extends State<PetHome> {
       if (mounted && !_typing) {
         PetLog.i('app: input auto-hide');
         setState(() => _inputVisible = false);
-        unawaited(_kurisu.setInputHitRegion(false));
+        unawaited(_kurisu.setInputHitRegion(_recoverModel));
       }
     });
   }
@@ -772,11 +782,20 @@ class _PetHomeState extends State<PetHome> {
       body: Stack(
         children: [
           // Live2D 渲染层（WebView2 纹理，透明）；初始化完成后才挂载
-          if (_webviewReady)
+          if (_webviewReady && !_recoverModel)
             Positioned.fill(
               child: KeyedSubtree(
                 key: _webviewKey,
                 child: Webview(_kurisu.controller),
+              ),
+            ),
+          if (_recoverModel)
+            Center(
+              child: ModelRecovery(
+                missing: PetConfig.instance.modelPath.trim().isNotEmpty,
+                chat: _showInput,
+                choose: () => PetWindow.openSettingsWindow(modelSetup: true),
+                settings: () => PetWindow.openSettingsWindow(),
               ),
             ),
           // 气泡：模型上方
