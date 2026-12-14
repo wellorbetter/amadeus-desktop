@@ -1,0 +1,76 @@
+import 'dart:io';
+import 'package:sqlite3/sqlite3.dart';
+
+class RecallStore {
+  RecallStore(this.db);
+  final Database db;
+
+  static T? authorized<T>(File? file, T Function(RecallStore, Row) use) {
+    if (file == null || !file.existsSync()) return null;
+    try {
+      final db = sqlite3.open(file.path, mode: OpenMode.readOnly);
+      try {
+        final me = db
+            .select('SELECT profile,goals FROM settings WHERE enabled=1')
+            .firstOrNull;
+        return me == null ? null : use(RecallStore(db), me);
+      } finally {
+        db.close();
+      }
+    } on SqliteException {
+      return null;
+    }
+  }
+
+  List<Row> matches(String text, String? id) {
+    return id != null
+        ? db.select('SELECT * FROM recall_people WHERE id=?', [id])
+        : db.select(
+            """SELECT * FROM recall_people WHERE instr(?,name)>0
+             OR (alias<>'' AND instr(?,alias)>0)
+             OR (relation<>'' AND instr(?,relation)>0) ORDER BY id LIMIT 10""",
+            [text, text, text],
+          );
+  }
+
+  Row? byId(int? id) => id == null
+      ? null
+      : db.select('SELECT * FROM recall_people WHERE id=?', [id]).firstOrNull;
+
+  List<Row> events(
+    int person,
+    String keyword, {
+    required bool tasks,
+    required bool history,
+  }) {
+    return db.select(
+      """SELECT id,at,summary,historical,task,done
+          FROM recall_events WHERE person=? AND (instr(summary,?) OR instr(raw,?))
+          ${tasks
+          ? 'AND task=1 AND done=0 AND historical=0'
+          : history
+          ? ''
+          : 'AND historical=0'}
+          ORDER BY at DESC,id DESC LIMIT 5""",
+      [person, keyword, keyword],
+    );
+  }
+}
+
+String renderEvents(List<Row> rows) {
+  final lines = rows.map((e) {
+    final date = DateTime.fromMillisecondsSinceEpoch(
+      e['at'],
+    ).toString().split(' ').first;
+    final status = e['historical'] == 1
+        ? '已替代'
+        : e['task'] == 0
+        ? '记录'
+        : e['done'] == 1
+        ? '已完成'
+        : '待完成';
+    return '$date 记录 · $status · ${e["summary"]}〔事件 ${e["id"]}〕';
+  });
+
+  return lines.join('\n');
+}
