@@ -22,6 +22,7 @@ import 'ui/input_bar.dart';
 import 'ui/model_recovery.dart';
 import 'services/shared_step.dart';
 import 'attention/attention.dart';
+import 'attention_feedback/attention_feedback.dart';
 import 'ui/shared_step_panel.dart';
 
 /// 牧濑红莉栖桌宠：TimeTrace 数据语料 + AI 对话 + Live2D + 主动触发。
@@ -71,18 +72,20 @@ class _PetHomeState extends State<PetHome> {
   );
   bool _hasNewStep = false;
   final _attention = Attention();
+  late final _policy = AttentionPolicy(File('${PetConfig.instance.file.parent.path}/local-reminders.json'));
   bool get _interacting => !mounted || _typing || _inputVisible || _bubbleVisible || _petMenuAt != null;
 
   Future<bool> _localOpportunity(DateTime now, bool returned, int? switches) async {
     if (!_shared.paired || _interacting) return false;
     final id = _shared.leaseId;
     final reason = _attention.candidate(now, lease: id, available: !_sleeping, returned: returned, switches: switches);
-    if (reason == null) return false;
+    if (reason == null || !_policy.allows(reason,now)) return false;
     final current = await _shared.read();
     if (current?.status != 'open' || _shared.leaseId != id ||
         !mayInterrupt(enabled: PetConfig.instance.proactiveEnabled, asleep: _sleeping,
           focused: false, interacting: _interacting)) return false;
     _attention.shown(reason, now);
+    _policy.record(reason,now);
     _hasNewStep = true;
     _say('${reason.label} · ${reason.message}');
     return true;
@@ -99,7 +102,7 @@ class _PetHomeState extends State<PetHome> {
   Future<void> _openSharedStep() async {
     _inputHideTimer?.cancel();
     setState(() => _hasNewStep = false);
-    await showDialog<void>(context: context, builder: (_) => SharedStepPanel(_shared));
+    await showDialog<void>(context: context, builder: (_) => SharedStepPanel(_shared, policy: _policy));
     if (mounted) _scheduleInputHide();
   }
   Offset? _petMenuAt; // 桌宠右键菜单锚点（页面内坐标 CSS px）

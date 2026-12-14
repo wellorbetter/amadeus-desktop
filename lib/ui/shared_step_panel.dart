@@ -1,8 +1,10 @@
 import 'package:flutter/material.dart';
 import '../services/shared_step.dart';
+import '../attention_feedback/attention_feedback.dart';
 
 class SharedStepPanel extends StatefulWidget {
-  const SharedStepPanel(this.client, {super.key});
+  const SharedStepPanel(this.client, {super.key, this.policy});
+  final AttentionPolicy? policy;
   final SharedStepClient client;
   @override
   State<SharedStepPanel> createState() => _SharedStepState();
@@ -43,6 +45,7 @@ class _SharedStepState extends State<SharedStepPanel> {
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
+          if (widget.policy case final AttentionPolicy policy) AttentionSettings(policy),
           if (!widget.client.paired) ...[
             const Text('在工作台的跟进中生成配对码。只读取这条摘要和状态，不加入远端对话。'),
             TextField(
