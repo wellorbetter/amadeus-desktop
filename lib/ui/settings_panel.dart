@@ -9,6 +9,7 @@ import '../services/pet_db.dart';
 import '../services/pet_logger.dart';
 import '../services/pet_memory.dart';
 import '../services/pet_model.dart';
+import '../wardrobe/wardrobe.dart';
 import 'model_setup_page.dart';
 
 /// 设置页（独立设置窗口内容，Material3 简洁风格）：
@@ -226,6 +227,50 @@ class _SettingsPageState extends State<SettingsPage> {
     }
   }
 
+  Future<void> _openWardrobe() async {
+    try {
+      var current = cfg.modelPath.trim();
+      if (current.isEmpty) {
+        final active = PetModel.resolve();
+        if (active == null) throw ArgumentError('请先导入形象');
+        current = '${active.dir}/${active.file}';
+      }
+      final wardrobe = Wardrobe.open(current);
+      final path = await showDialog<String>(
+        context: context,
+        builder: (context) => SimpleDialog(
+          title: const Text('我的衣柜'),
+          children: [
+            if (wardrobe.choices.length == 1)
+              const Padding(
+                padding: EdgeInsets.all(20),
+                child: Text('当前只有原装。可在同一模型包中加入匹配的服装配置和纹理。'),
+              ),
+            for (final item in wardrobe.choices)
+              ListTile(
+                title: Text(item.name),
+                trailing: item.path.replaceAll('\\','/') == current.replaceAll('\\','/')
+                    ? const Icon(Icons.check)
+                    : null,
+                onTap: () => Navigator.pop(context, item.path),
+              ),
+          ],
+        ),
+      );
+      if (!mounted || path == null) return;
+      await wardrobe.wear(cfg, path);
+      if (!mounted) return;
+      setState(() => _modelPathCtrl.text = cfg.modelPath);
+      _notifyPet();
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('衣柜不可用或服装不匹配，已保留原外观。')),
+        );
+      }
+    }
+  }
+
   Future<void> _switchAppearance() async {
     final entries = PetModel.installed();
     final path = await showDialog<String>(
@@ -279,6 +324,12 @@ class _SettingsPageState extends State<SettingsPage> {
         title: const Text('只换外观'),
         subtitle: const Text('选择已安装的形象，保留名字、人格和对话。'),
         onTap: _switchAppearance,
+      ),
+      ListTile(
+        leading: const Icon(Icons.checkroom_outlined),
+        title: const Text('我的衣柜'),
+        subtitle: const Text('为当前形象换装，或恢复原装。'),
+        onTap: _openWardrobe,
       ),
       ListTile(
         leading: const Icon(Icons.badge_outlined),
