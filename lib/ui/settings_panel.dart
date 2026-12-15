@@ -327,6 +327,15 @@ class _SettingsPageState extends State<SettingsPage> {
         },
         (v) => '${v.round()}px',
       ),
+      SwitchListTile(
+        title: const Text('减少互动动作'),
+        subtitle: const Text('保留聊天与拖动，停用额外的手势和对话动作。'),
+        value: cfg.reduceMotion,
+        onChanged: (value) {
+          setState(() => cfg.reduceMotion = value);
+          _commit();
+        },
+      ),
       _slider('模型透明度', '模型整体透明度。', cfg.modelOpacity, 0.3, 1.0, (v) {
         cfg.modelOpacity = v;
         _commit();

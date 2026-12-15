@@ -25,6 +25,7 @@ class PetConfig {
   int hOffset = 0; // 水平偏移（相对居中）
   int vOffset = 10; // 底部留白（px）
   double modelOpacity = 1.0; // 模型透明度 0.3~1.0
+  bool reduceMotion = false;
   bool soundEnabled = false; // 模型动作音效（动作自带的 mp3）开关，默认静音
   double soundVolume = 0.8; // 音效音量 0~1
   double bubbleFontSize = 13.0; // 气泡字号
@@ -120,6 +121,7 @@ class PetConfig {
       'hOffset': 0,
       'vOffset': 10,
       'modelOpacity': 1.0,
+      'reduceMotion': false,
       'soundEnabled': false,
       'soundVolume': 0.8,
       'bubbleFontSize': 13.0,
@@ -232,6 +234,7 @@ class PetConfig {
       'hOffset': hOffset,
       'vOffset': vOffset,
       'modelOpacity': modelOpacity,
+      'reduceMotion': reduceMotion,
       'soundEnabled': soundEnabled,
       'soundVolume': soundVolume,
       'bubbleFontSize': bubbleFontSize,
@@ -296,6 +299,7 @@ class PetConfig {
       hOffset = _number(a['hOffset'], 0).clamp(-2000, 2000).toInt();
       vOffset = _number(a['vOffset'], 10).clamp(-2000, 2000).toInt();
       modelOpacity = _number(a['modelOpacity'], 1.0).clamp(0.1, 1.0).toDouble();
+      reduceMotion = a['reduceMotion'] == true;
       soundEnabled = a['soundEnabled'] as bool? ?? false;
       soundVolume = _number(a['soundVolume'], 0.8).clamp(0.0, 1.0).toDouble();
       bubbleFontSize = _number(

@@ -274,6 +274,7 @@ class KurisuController {
       'vOffset: ${cfg.vOffset},'
       'modelScale: ${cfg.modelScale},'
       'modelOpacity: ${cfg.modelOpacity},'
+      'reduceMotion: ${cfg.reduceMotion},'
       'soundEnabled: ${cfg.soundEnabled},'
       'soundVolume: ${cfg.soundVolume},'
       'inputReserve: $inputReserve'
@@ -326,6 +327,10 @@ class KurisuController {
   /// 显示模型（首帧贴合完成后调用，避免启动时先大后小的变形）。
   Future<void> reveal() async {
     await _exec('window.pet && window.pet.reveal()');
+  }
+
+  Future<void> react(String cue) async {
+    await _exec('window.pet?.react?.(${jsonEncode(cue)})');
   }
 
   /// 播放动作：tap_body / flick_head / shake / pinch_in / pinch_out

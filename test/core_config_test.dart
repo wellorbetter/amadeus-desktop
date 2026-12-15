@@ -4,6 +4,18 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:timepet/services/pet_config.dart';
 
 void main() {
+  test('reduce motion survives reload and resets with appearance', () {
+    final dir = Directory.systemTemp.createTempSync('companion-pref-');
+    addTearDown(() => dir.deleteSync(recursive: true));
+    final path = '${dir.path}/test.json';
+    final config = PetConfig(pathOverride: path)..reduceMotion = true;
+    expect(config.save(), isTrue);
+    final restored = PetConfig(pathOverride: path)..load();
+    expect(restored.reduceMotion, isTrue);
+    restored.resetToDefaults();
+    expect(restored.reduceMotion, isFalse);
+  });
+
   test('config reset restores every shipped default and persists it', () {
     final dir = Directory.systemTemp.createTempSync('timepet-config-test-');
     addTearDown(() => dir.deleteSync(recursive: true));

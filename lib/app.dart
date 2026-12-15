@@ -126,6 +126,7 @@ class _PetHomeState extends State<PetHome> {
     await showDialog<void>(context: context, builder: (_) => SharedStepPanel(_shared, policy: _policy));
     if (mounted) _scheduleInputHide();
   }
+  bool _actionMenu = false;
   Offset? _petMenuAt; // 桌宠右键菜单锚点（页面内坐标 CSS px）
   bool _firstFitDone = false;
   bool _fitBusy = false; // 贴合上报并发保护（多拍上报时串行处理）
@@ -531,7 +532,7 @@ class _PetHomeState extends State<PetHome> {
     }
     if (reply.isEmpty && !greeting) return;
     _say(reply.isEmpty ? '你好呀。' : reply);
-    _kurisu.motion('tap_body');
+    _kurisu.react('greet');
   }
 
   Future<void> _ask(String text) async {
@@ -540,12 +541,14 @@ class _PetHomeState extends State<PetHome> {
       return;
     }
     setState(() => _typing = true);
+    _kurisu.react('think');
     final local = await _agent.answer(text);
     if (!mounted) return;
     setState(() => _typing = false);
     if (local != null) {
       _scheduleInputHide();
       _say(local);
+      _kurisu.react('nod');
       return;
     }
     PetLog.i('app: ask start len=${text.length}');
@@ -588,7 +591,7 @@ class _PetHomeState extends State<PetHome> {
     }
     PetMemory.instance.record('assistant', finalText);
     _scheduleHide();
-    _kurisu.motion('tap_body');
+    _kurisu.react('nod');
     // 异步记忆审核：提取值得长期记住的信息（不阻塞回复）
     unawaited(_auditMemory(text));
   }
@@ -597,6 +600,7 @@ class _PetHomeState extends State<PetHome> {
     if (!mounted) return;
     _triggers.wake();
     PetLog.i('app: pet menu at $x,$y');
+    _actionMenu = false;
     setState(() => _petMenuAt = Offset(x.toDouble(), y.toDouble()));
   }
 
@@ -610,7 +614,8 @@ class _PetHomeState extends State<PetHome> {
     final size = MediaQuery.of(context).size;
     const menuW = 164.0;
     const itemH = 36.0;
-    final menuH = itemH * 4 + 1.0;
+    final canReact = !PetConfig.instance.reduceMotion;
+    final menuH = itemH * (canReact ? 5 : 4) + 1.0;
     final maxLeft = (size.width - menuW).clamp(0.0, size.width);
     final maxTop = (size.height - menuH).clamp(0.0, size.height);
     final scheme = Theme.of(context).colorScheme;
@@ -648,24 +653,40 @@ class _PetHomeState extends State<PetHome> {
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
-                item('聊两句', () {
-                  _closePetMenu();
-                  _showInput();
-                }),
-                item('重新加载模型', () {
-                  _closePetMenu();
-                  // reload 走「增长式贴合」：尺寸不变则只重定位，不缩放/不位移窗口
-                  _kurisu.reload();
-                }),
-                item('打开设置', () {
-                  _closePetMenu();
-                  PetWindow.onOpenSettings?.call();
-                }),
-                const Divider(height: 1),
-                item('退出', () {
-                  _closePetMenu();
-                  windowManager.destroy();
-                }),
+                if (_actionMenu && canReact) ...[
+                  for (final action in const {
+                    '打招呼': 'greet',
+                    '点头': 'nod',
+                    '若有所思': 'think',
+                    '换个表情': 'smile',
+                  }.entries)
+                    item(action.key, () {
+                      _closePetMenu();
+                      _kurisu.react(action.value);
+                    }),
+                  item('返回', () => setState(() => _actionMenu = false)),
+                ] else ...[
+                  if (canReact)
+                    item('互动动作', () => setState(() => _actionMenu = true)),
+                  item('聊两句', () {
+                    _closePetMenu();
+                    _showInput();
+                  }),
+                  item('重新加载模型', () {
+                    _closePetMenu();
+                    // reload 走「增长式贴合」：尺寸不变则只重定位，不缩放/不位移窗口
+                    _kurisu.reload();
+                  }),
+                  item('打开设置', () {
+                    _closePetMenu();
+                    PetWindow.onOpenSettings?.call();
+                  }),
+                  const Divider(height: 1),
+                  item('退出', () {
+                    _closePetMenu();
+                    windowManager.destroy();
+                  }),
+                ],
               ],
             ),
           ),

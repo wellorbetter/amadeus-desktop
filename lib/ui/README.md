@@ -12,3 +12,5 @@
 | AM-06 | [可选的本机语音交互](../voice/SPEC.md) | [计划](../voice/PLAN.md) |
 
 在应用根目录执行 `node test/appearance_preview.cjs`，以合成画布检查预览状态与缩放。执行 `flutter test --no-pub` 检查配置、组件与授权。两者均无法确认真实桌面渲染、听写或音频设备行为。主动提示的发送条件见[提醒策略](../agent_policy/README.md)。
+
+[桌面互动动作与减少动态效果](../companion/README.md)

@@ -37,6 +37,7 @@
   }
 </script>
 <script src="vendor/live2d-widget/lib/L2Dwidget.min.js"></script>
+<script src="companion.js"></script>
 <script>
 (function () {
   "use strict";
@@ -59,6 +60,7 @@
     vOffset: 10,
     modelScale: 1,
     modelOpacity: 1,
+    reduceMotion: false,
     inputReserve: 84
   };
 
@@ -430,9 +432,6 @@
     reportRegion("model-fit");
   }
 
-  // 交互区分：按下后位移超过阈值 = 拖动窗口；否则 = 点击（弹出聊天框）
-  var dragState = { x: 0, y: 0, active: false, dragged: false };
-  var lastProgrammaticClick = 0;
   function postPet(msg) {
     try {
       if (window.chrome && window.chrome.webview) {
@@ -440,60 +439,6 @@
       }
     } catch (_) {}
   }
-  document.addEventListener("mousedown", function (e) {
-    if (e.button !== 0) return;
-    dragState = { x: e.clientX, y: e.clientY, active: true, dragged: false };
-  });
-  document.addEventListener("mousemove", function (e) {
-    if (!dragState.active || dragState.dragged) return;
-    var dx = e.clientX - dragState.x, dy = e.clientY - dragState.y;
-    if (dx * dx + dy * dy > 64) { // 8px 阈值
-      dragState.dragged = true;
-      petLog("drag-start dx=" + Math.round(dx) + " dy=" + Math.round(dy));
-      postPet("drag");
-    }
-  });
-  document.addEventListener("contextmenu", function (e) {
-    e.preventDefault();
-    postPet("user-menu " + Math.round(e.clientX) + " " + Math.round(e.clientY));
-  });
-  document.addEventListener("mouseup", function (e) {
-    if (e.button !== 0) return;
-    if (!dragState.active) return;
-    var wasDrag = dragState.dragged;
-    dragState.active = false;
-    if (wasDrag) return;
-    if (Date.now() - lastProgrammaticClick < 200) {
-      lastProgrammaticClick = 0;
-      return;
-    }
-    postPet("user-tap");
-  });
-  document.addEventListener("touchstart", function (e) {
-    dragState = { x: e.touches[0].clientX, y: e.touches[0].clientY, active: true, dragged: false };
-  });
-  document.addEventListener("touchmove", function (e) {
-    if (!dragState.active || dragState.dragged) return;
-    var t = e.touches[0];
-    var dx = t.clientX - dragState.x, dy = t.clientY - dragState.y;
-    if (dx * dx + dy * dy > 64) {
-      dragState.dragged = true;
-      postPet("drag");
-    }
-  });
-  document.addEventListener("touchend", function (e) {
-    if (!dragState.active) return;
-    var wasDrag = dragState.dragged;
-    dragState.active = false;
-    if (wasDrag) return;
-    if (Date.now() - lastProgrammaticClick < 200) {
-      lastProgrammaticClick = 0;
-      return;
-    }
-    if (window.pet) window.pet.randomReact();
-    postPet("user-tap");
-  });
-
   // ---- 布局：居中 + 贴底 + 防裁剪 ----
   function clamp(v, lo, hi) { return Math.max(lo, Math.min(hi, v)); }
   var fitBounds;
@@ -712,6 +657,7 @@
         if (typeof opts.hOffset === "number") winCfg.hOffset = opts.hOffset;
         if (typeof opts.vOffset === "number") winCfg.vOffset = opts.vOffset;
         if (typeof opts.modelScale === "number") winCfg.modelScale = opts.modelScale;
+        if (typeof opts.reduceMotion === "boolean") winCfg.reduceMotion = opts.reduceMotion;
         if (typeof opts.modelOpacity === "number") winCfg.modelOpacity = opts.modelOpacity;
         if (typeof opts.inputReserve === "number") winCfg.inputReserve = opts.inputReserve;
         if (typeof opts.soundEnabled === "boolean") soundCfg.enabled = opts.soundEnabled;
@@ -770,8 +716,12 @@
     }
   };
 
+  if (!preview) {
+    window.pet.react = bindCompanion(document, postPet, () => winCfg.reduceMotion,
+      () => document.querySelector("canvas"), window.pet);
+  }
+
   function fireClick(el, fx, fy) {
-    lastProgrammaticClick = Date.now();
     var r = el.getBoundingClientRect();
     var x = r.left + r.width * fx;
     var y = r.top + r.height * fy;
