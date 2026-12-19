@@ -14,6 +14,7 @@ import 'pet_logger.dart';
 /// 注意：仅支持 Cubism 2.1（.model.json）；Cubism 5（model3.json）暂不支持，
 /// 检测到时记录警告并跳过，避免 WebView 内加载挂起。
 class PetModel {
+  static const String outfitMarker = '.outfit-';
   static const String legacySuffix = '.model.json';
   static const String model3Suffix = 'model3.json';
   static String? _missingExplicitPath;
@@ -97,7 +98,7 @@ class PetModel {
       ..._find(Directory(path), legacySuffix, depth: 6),
   ];
 
-  static Future<void> validateEntry(String path) async {
+  static Future<void> validateEntry(String path, {String? original}) async {
     final entry = File(path);
     if (!entry.existsSync() || !path.toLowerCase().endsWith(legacySuffix)) {
       throw ArgumentError('形象不可用，请重新导入');
@@ -106,10 +107,27 @@ class PetModel {
     if (_missingReferences(data, entry.parent, entry.path).isNotEmpty) {
       throw ArgumentError('资源不完整，请重新导入');
     }
+    if (original == null) return;
+    final base = await _readModelJson(File(original));
+    final textures = data['textures'] as List;
+    if (base['model'] != data['model'] ||
+        textures.isEmpty ||
+        textures.length != (base['textures'] as List).length) {
+      throw ArgumentError('服装需要匹配当前形象的骨架与纹理数量');
+    }
+    for (final asset in [data['model'], ...textures]) {
+      if (asset is! String || asset.isEmpty ||
+          asset.contains(':') ||
+          asset.startsWith(RegExp(r'[\\/]')) ||
+          asset.split(RegExp(r'[\\/]')).contains('..') ||
+          !File('${File(path).parent.path}/$asset').existsSync()) {
+        throw ArgumentError('请检查本机服装资源');
+      }
+    }
   }
 
-  static Future<void> switchAppearance(PetConfig config, String path) async {
-    await validateEntry(path);
+  static Future<void> switchAppearance(PetConfig config, String path, {String? original}) async {
+    await validateEntry(path, original: original);
     final old = config.modelPath;
     config.modelPath = path;
     if (!config.save()) {
@@ -156,6 +174,9 @@ class PetModel {
       try {
         for (final e in d.listSync(followLinks: false)) {
           if (e is File && e.path.toLowerCase().endsWith(suffix)) {
+            if (suffix == legacySuffix && _fileName(e.path).contains(outfitMarker)) {
+              continue;
+            }
             out.add(e);
           } else if (e is Directory) {
             walk(e, level + 1);
