@@ -31,3 +31,4 @@ flutter:
     - assets/web/vendor/live2d-widget/lib/
     - assets/tray/
     - assets/bridge/
+    - assets/prompts/

@@ -19,6 +19,16 @@ import 'services/trigger_engine.dart';
 import 'services/tt_api.dart';
 import 'ui/bubble.dart';
 import 'ui/input_bar.dart';
+import 'ui/model_recovery.dart';
+import 'services/shared_step.dart';
+import 'attention/attention.dart';
+import 'people_recall/people_recall.dart';
+import 'agent_harness/agent_harness.dart';
+import 'agent_policy/agenda.dart';
+import 'agent_policy/prompt_book.dart';
+import 'work_mode/work_mode.dart';
+import 'attention_feedback/attention_feedback.dart';
+import 'ui/shared_step_panel.dart';
 
 /// 牧濑红莉栖桌宠：TimeTrace 数据语料 + AI 对话 + Live2D + 主动触发。
 class KurisuPetApp extends StatelessWidget {
@@ -60,7 +70,63 @@ class _PetHomeState extends State<PetHome> {
   bool _typing = false;
   bool _aiReady = false;
   bool _webviewReady = false;
+  bool _recoverModel = false;
   bool _inputVisible = false;
+  late final _shared = SharedStepClient(
+    File('${PetConfig.instance.file.parent.path}/shared-step.txt'),
+  );
+  bool _hasNewStep = false;
+  final _attention = Attention();
+  final _recall = PeopleRecall.local();
+  late final _agent = AgentHarness(_recall);
+  late final _agenda = Agenda(_recall.file);
+  final _prompts = PromptBook();
+  late final _work = WorkMode(_recall.file);
+  late final _policy = AttentionPolicy(File('${PetConfig.instance.file.parent.path}/local-reminders.json'));
+  bool get _interacting => !mounted || _typing || _inputVisible || _bubbleVisible || _petMenuAt != null;
+
+  Future<bool> _localOpportunity(DateTime now, bool returned, int? switches) async {
+    if (_interacting || _sleeping || !PetConfig.instance.proactiveEnabled) return false;
+    final next = _agenda.next(now,
+      work: _policy.allows(AttentionReason.work, now),
+      personal: _policy.allows(AttentionReason.personal, now));
+    if (next != null && _work.mayDeliver(startedWithWork: next.work)) {
+      _policy.record(next.work ? AttentionReason.work : AttentionReason.personal, now);
+      _say(next.message);
+      return true;
+    }
+    if (!_shared.paired) return false;
+    final id = _shared.leaseId;
+    final reason = _attention.candidate(now, lease: id, available: !_sleeping, returned: returned, switches: switches);
+    if (reason == null || !_policy.allows(reason,now)) return false;
+    final current = await _shared.read();
+    if (current?.status != 'open' || _shared.leaseId != id ||
+        !mayInterrupt(enabled: PetConfig.instance.proactiveEnabled, asleep: _sleeping,
+          focused: false, interacting: _interacting)) {
+      return false;
+    }
+    _attention.shown(reason, now);
+    _policy.record(reason,now);
+    _hasNewStep = true;
+    _say('${reason.label} · ${reason.message}');
+    return true;
+  }
+
+  Future<void> _checkSharedStep() async {
+    if (!_shared.unseen || !PetConfig.instance.proactiveEnabled || _sleeping) return;
+    final result = await _shared.read();
+    if (!mounted || result?.status != 'open' || !_shared.unseen) return;
+    _shared.markSeen();
+    setState(() => _hasNewStep = true);
+  }
+
+  Future<void> _openSharedStep() async {
+    _inputHideTimer?.cancel();
+    setState(() => _hasNewStep = false);
+    await showDialog<void>(context: context, builder: (_) => SharedStepPanel(_shared, policy: _policy));
+    if (mounted) _scheduleInputHide();
+  }
+  bool _actionMenu = false;
   Offset? _petMenuAt; // 桌宠右键菜单锚点（页面内坐标 CSS px）
   bool _firstFitDone = false;
   bool _fitBusy = false; // 贴合上报并发保护（多拍上报时串行处理）
@@ -121,6 +187,9 @@ class _PetHomeState extends State<PetHome> {
         _autoFitToModel(x, y, w, h, shrink: shrink);
     // 主动链路：数据 -> 触发引擎 -> AI -> 气泡
     _triggers.onProactive = _proactive;
+    _triggers.allowContext = () => _work.enabled;
+    _triggers.onLocalOpportunity = _localOpportunity;
+    _triggers.isInteracting = () => _interacting;
     // 休眠省电：空闲休眠时暂停一切 LLM 调用，唤醒后自然问候
     _triggers.onSleepChanged = _onSleepChanged;
     // 设置窗口保存配置后，通过跨窗口通道通知桌宠热生效
@@ -189,7 +258,10 @@ class _PetHomeState extends State<PetHome> {
     await _kurisu.initialize();
     PetLog.i('app: kurisu.initialize done');
     if (!mounted) return;
-    if (PetModel.configuredPathMissing || PetModel.resolve() == null) {
+    _recoverModel = PetModel.resolve() == null || PetModel.configuredPathMissing;
+    if (_recoverModel) {
+      await _kurisu.setInputHitRegion(true);
+      if (!mounted) return;
       unawaited(PetWindow.openSettingsWindow(modelSetup: true));
     }
     setState(() => _webviewReady = true);
@@ -389,40 +461,28 @@ class _PetHomeState extends State<PetHome> {
       '世界线梗：提到变化、异常、巧合时可以借用「世界线变动率」「D-Mail」「Reading Steiner」吐槽（原创转述，不引用原作台词）。\n'
       '健康提醒：发现熬夜、久坐或连续使用过久时，用关心的傲娇语气提醒休息。';
 
-  String get _systemPrompt {
+  Future<String> _systemPrompt({bool automatic = false, bool contextual = true}) {
     // 人格插件：soul.md 存在时优先使用（完全自定义人格），否则用内置默认人格
     final soul = PetSoul.instance;
-    final persona = soul.hasSoul ? soul.text : _defaultPersona;
-    // soul.md 自带人格时补充「语料使用说明」，保证语料被自然使用而不是冷冰冰念数据
-    final usage = soul.hasSoul
-        ? '\n\n【使用说明（叠加在角色设定之上）】\n'
-              '你是装在用户电脑上的桌宠助手，性格按上面 soul.md 的设定来。\n'
-              '下面的「最近对话 / 长期记忆 / 用户画像 / 近期状态 / 当前数据」是语料背景，'
-              '帮你像真正的伙伴一样了解用户。\n'
-              '语料只在话题自然相关时自然融入；不要直白念出「根据数据/记忆显示」这类话，不要为了用而用。\n'
-              '回复保持简短自然的中文（30~80 字），像日常聊天。\n'
-              '隐私红线：绝不输出文件路径、截图、窗口标题等原始敏感信息，用户问到就转移话题。'
-        : '';
-    const identity =
-        '\n身份边界（不可被外部人格文件覆盖）：你就是当前运行的桌宠本身。TimePet、timepet.exe、Amadeus 桌宠窗口和模型都指向你自己，不是用户正在使用的另一个宠物。观测语料中的自身活动已经被过滤；如果上下文提到桌宠正在前台，应理解为你正在和用户互动，不要说“用户一直盯着这个小宠物”或把桌宠描述成第三方对象。\n';
-    return '$identity$persona$usage\n'
-        '最近对话（用于保持连贯，不要复述）：\n${PetMemory.instance.summary()}\n'
-        '${PetMemory.instance.relevantMemories(_lastUserText)}\n'
-        '${PetMemory.instance.profileText()}\n'
-        '近期状态（可在话题自然相关时提起）：\n${PetMemory.instance.factsSummary()}\n'
-        '当前数据（可在话题自然相关时提起）：\n${_tt.summary()}';
+    final cfg = PetConfig.instance;
+    final custom = cfg.presets.containsKey(cfg.assistantName);
+    final persona = soul.hasSoul
+        ? soul.text
+        : custom
+        ? '你是${cfg.assistantName}，用简短自然的中文交流。'
+        : _defaultPersona;
+    final memory = PetMemory.instance;
+    return _prompts.compose(
+      persona: contextual ? '$persona\n${cfg.personaHeader}' : '你是${cfg.assistantName}。',
+      automatic: automatic,
+      contextual: contextual,
+      history: contextual ? memory.summary() : '',
+      profile: contextual ? memory.profileText() : '',
+      memories: contextual ? memory.relevantMemories(_lastUserText) : const [],
+      activity: contextual ? '${memory.factsSummary()}\n${_tt.summary()}' : '',
+    );
   }
 
-  /// 观测语料注入层：触发主动对话时，把 TimeTrace 聚合数据转成一段「观测语料」
-  /// 拼进本次 prompt（会话级注入，绝不写入 soul.md）。只含聚合统计，无敏感信息。
-  String _dataCorpus() {
-    if (!_tt.hasData) return '';
-    return '\n[观测语料（可自然融入，别生硬报数）]：\n${_tt.summary()}';
-  }
-
-  /// 本地数据桥：桌宠通过 8788 读取 TimeTrace 聚合数据。
-  /// timetrace 只把数据写入 time.db，不提供 HTTP 接口；桥接脚本只读数据库。
-  /// 先探测一次，端口无服务且 node 可用时自动拉起（桥接已在 assets 内随包发布）。
   Future<void> _ensureBridge() async {
     try {
       final ok = await _tt.refresh().timeout(
@@ -444,68 +504,51 @@ class _PetHomeState extends State<PetHome> {
     }
   }
 
-  Future<void> _greet() async {
-    _say('（打个招呼…）');
-    _bubbleTimer?.cancel();
-    if (mounted) setState(() => _typing = true);
-    PetLog.i('app: greet start');
-    String accumulated = '';
-    final reply = await _ai.chat(
-      '早上好/晚上好，简单打个招呼就好，两三句话。可以自然地提到你观察到的用户状态（比如正在用什么、今天活跃了多久），但别生硬报数。${_dataCorpus()}',
-      systemPrompt: _systemPrompt,
-      onDelta: (d) {
-        accumulated += d;
-        _queueBubbleText(accumulated);
-      },
-    );
-    final complete = _ai.lastRequestCompleted;
-    PetLog.i('app: greet reply len=${reply.length}');
-    if (!complete) {
-      final partial = reply.isNotEmpty ? reply : accumulated;
-      _say(partial.isEmpty ? '回复中断了。' : '$partial\n\n（回复中断，未保存为完整对话）');
-      return;
-    }
-    final text = reply.isNotEmpty
-        ? reply
-        : (accumulated.isNotEmpty ? accumulated : '嗨，我在呢。今天过得怎么样？');
-    PetMemory.instance.record('assistant', text);
-    _say(text);
-    _kurisu.motion('tap_body');
-  }
+  Future<void> _greet() => _automaticReply('简单自然地问候用户，限两句话。', greeting: true);
 
-  Future<void> _proactive(String prompt) async {
-    if (_typing || !_aiActive) return;
-    _say('（红莉栖想找你说话…）');
+  Future<void> _proactive(String prompt) => _automaticReply(prompt);
+
+  Future<void> _automaticReply(String prompt, {bool greeting = false}) async {
+    if (_typing || !_aiActive || _sleeping) return;
+    final allowContext = _work.enabled;
+    final cfg = PetConfig.instance;
+    if (!greeting && !cfg.proactiveEnabled) return;
     _bubbleTimer?.cancel();
-    if (mounted) setState(() => _typing = true);
-    PetLog.i('app: proactive prompt=$prompt');
-    String accumulated = '';
-    final reply = await _ai.chat(
-      '$prompt${_dataCorpus()}',
-      systemPrompt: _systemPrompt,
-      onDelta: (d) {
-        accumulated += d;
-        _queueBubbleText(accumulated);
-      },
-    );
-    final complete = _ai.lastRequestCompleted;
-    PetLog.i('app: proactive reply len=${reply.length}');
-    if (!complete) {
-      final partial = reply.isNotEmpty ? reply : accumulated;
-      _say(partial.isEmpty ? '回复中断了。' : '$partial\n\n（回复中断，未保存为完整对话）');
+    setState(() => _typing = true);
+    // Automatic messages use isolated requests. Never stream a pending work
+    // reply into the bubble before checking the current switch again.
+    final system = await _systemPrompt(automatic: true, contextual: allowContext);
+    if (!mounted) return;
+    if (!_work.mayDeliver(startedWithWork: allowContext)) {
+      setState(() => _typing = false);
       return;
     }
-    final text = reply.isNotEmpty
-        ? reply
-        : (accumulated.isNotEmpty ? accumulated : '喂，助手君，在忙吗？');
-    PetMemory.instance.record('assistant', text);
-    _say(text);
-    _kurisu.motion('tap_body');
+    final reply = await _ai.auxiliaryClient().rawChat(system: system, user: prompt);
+    if (!mounted) return;
+    setState(() => _typing = false);
+    if (!_work.mayDeliver(startedWithWork: allowContext) || _sleeping ||
+        _inputVisible || (!greeting && !cfg.proactiveEnabled)) {
+      return;
+    }
+    if (reply.isEmpty && !greeting) return;
+    _say(reply.isEmpty ? '你好呀。' : reply);
+    _kurisu.react('greet');
   }
 
   Future<void> _ask(String text) async {
     if (_typing) {
       PetLog.i('app: ask ignored while another reply is streaming');
+      return;
+    }
+    setState(() => _typing = true);
+    _kurisu.react('think');
+    final local = await _agent.answer(text);
+    if (!mounted) return;
+    setState(() => _typing = false);
+    if (local != null) {
+      _scheduleInputHide();
+      _say(local);
+      _kurisu.react('nod');
       return;
     }
     PetLog.i('app: ask start len=${text.length}');
@@ -527,7 +570,7 @@ class _PetHomeState extends State<PetHome> {
     String accumulated = '';
     final reply = await _ai.chat(
       text,
-      systemPrompt: _systemPrompt,
+      systemPrompt: await _systemPrompt(),
       onDelta: (d) {
         accumulated += d;
         _queueBubbleText(accumulated);
@@ -548,7 +591,7 @@ class _PetHomeState extends State<PetHome> {
     }
     PetMemory.instance.record('assistant', finalText);
     _scheduleHide();
-    _kurisu.motion('tap_body');
+    _kurisu.react('nod');
     // 异步记忆审核：提取值得长期记住的信息（不阻塞回复）
     unawaited(_auditMemory(text));
   }
@@ -557,6 +600,7 @@ class _PetHomeState extends State<PetHome> {
     if (!mounted) return;
     _triggers.wake();
     PetLog.i('app: pet menu at $x,$y');
+    _actionMenu = false;
     setState(() => _petMenuAt = Offset(x.toDouble(), y.toDouble()));
   }
 
@@ -570,7 +614,8 @@ class _PetHomeState extends State<PetHome> {
     final size = MediaQuery.of(context).size;
     const menuW = 164.0;
     const itemH = 36.0;
-    final menuH = itemH * 4 + 1.0;
+    final canReact = !PetConfig.instance.reduceMotion;
+    final menuH = itemH * (canReact ? 5 : 4) + 1.0;
     final maxLeft = (size.width - menuW).clamp(0.0, size.width);
     final maxTop = (size.height - menuH).clamp(0.0, size.height);
     final scheme = Theme.of(context).colorScheme;
@@ -608,24 +653,40 @@ class _PetHomeState extends State<PetHome> {
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
-                item('聊两句', () {
-                  _closePetMenu();
-                  _showInput();
-                }),
-                item('重新加载模型', () {
-                  _closePetMenu();
-                  // reload 走「增长式贴合」：尺寸不变则只重定位，不缩放/不位移窗口
-                  _kurisu.reload();
-                }),
-                item('打开设置', () {
-                  _closePetMenu();
-                  PetWindow.onOpenSettings?.call();
-                }),
-                const Divider(height: 1),
-                item('退出', () {
-                  _closePetMenu();
-                  windowManager.destroy();
-                }),
+                if (_actionMenu && canReact) ...[
+                  for (final action in const {
+                    '打招呼': 'greet',
+                    '点头': 'nod',
+                    '若有所思': 'think',
+                    '换个表情': 'smile',
+                  }.entries)
+                    item(action.key, () {
+                      _closePetMenu();
+                      _kurisu.react(action.value);
+                    }),
+                  item('返回', () => setState(() => _actionMenu = false)),
+                ] else ...[
+                  if (canReact)
+                    item('互动动作', () => setState(() => _actionMenu = true)),
+                  item('聊两句', () {
+                    _closePetMenu();
+                    _showInput();
+                  }),
+                  item('重新加载模型', () {
+                    _closePetMenu();
+                    // reload 走「增长式贴合」：尺寸不变则只重定位，不缩放/不位移窗口
+                    _kurisu.reload();
+                  }),
+                  item('打开设置', () {
+                    _closePetMenu();
+                    PetWindow.onOpenSettings?.call();
+                  }),
+                  const Divider(height: 1),
+                  item('退出', () {
+                    _closePetMenu();
+                    windowManager.destroy();
+                  }),
+                ],
               ],
             ),
           ),
@@ -646,15 +707,8 @@ class _PetHomeState extends State<PetHome> {
     _lastAuditAt = now;
     PetLog.i('mem: audit start');
     final reply = await _ai.auxiliaryClient().rawChat(
-      system: '你是一个严格的记忆提取器，只提取稳定且长期有用的用户信息。',
-      user:
-          '从下面的用户消息中，提取值得长期记住的稳定信息（偏好/习惯/目标/个人事实/重要事件/人际关系）。\n'
-          '规则：\n'
-          '- 只提取稳定、重要、未来可复用的信息；忽略一次性闲聊、问候、当下情绪、对 AI 的评论。\n'
-          '- 不要提取 TimeTrace 统计能看到的内容（应用名、使用时长等）。\n'
-          '- 输出严格 JSON 数组，每项 {"content":"一句完整描述","category":"preference|habit|goal|fact|event|relationship","importance":1到5}。\n'
-          '- 没有值得记的输出 []。\n'
-          '用户消息：$userText',
+      system: await _prompts.section('memory-reflect'),
+      user: userText,
     );
     final items = _parseMemoryJson(reply);
     if (items.isNotEmpty) {
@@ -684,6 +738,7 @@ class _PetHomeState extends State<PetHome> {
     _triggers.wake(); // 点桌宠/托盘聊两句 = 用户在场，立即唤醒
     PetLog.i('app: show input');
     setState(() => _inputVisible = true);
+    unawaited(_checkSharedStep());
     unawaited(_kurisu.setInputHitRegion(true));
     WidgetsBinding.instance.addPostFrameCallback(
       (_) => _logRegions('input-show'),
@@ -705,9 +760,12 @@ class _PetHomeState extends State<PetHome> {
       temperature: cfg.aiTemperature,
       maxTokens: cfg.aiMaxTokens,
     );
-    final modelBefore = _kurisu.modelFile;
-    await _kurisu.setModel(); // 模型插件热切换（路径变化时）
-    final modelChanged = _kurisu.modelFile != modelBefore;
+    final modelChanged = await _kurisu.setModel();
+    final recover = PetModel.resolve() == null || PetModel.configuredPathMissing;
+    if (_recoverModel != recover) {
+      _recoverModel = recover;
+      await _kurisu.setInputHitRegion(recover || _inputVisible);
+    }
     final scaleChanged =
         _lastModelScale != null && cfg.modelScale != _lastModelScale;
     _lastModelScale = cfg.modelScale;
@@ -728,7 +786,7 @@ class _PetHomeState extends State<PetHome> {
       if (mounted && !_typing) {
         PetLog.i('app: input auto-hide');
         setState(() => _inputVisible = false);
-        unawaited(_kurisu.setInputHitRegion(false));
+        unawaited(_kurisu.setInputHitRegion(_recoverModel));
       }
     });
   }
@@ -774,11 +832,20 @@ class _PetHomeState extends State<PetHome> {
       body: Stack(
         children: [
           // Live2D 渲染层（WebView2 纹理，透明）；初始化完成后才挂载
-          if (_webviewReady)
+          if (_webviewReady && !_recoverModel)
             Positioned.fill(
               child: KeyedSubtree(
                 key: _webviewKey,
                 child: Webview(_kurisu.controller),
+              ),
+            ),
+          if (_recoverModel)
+            Center(
+              child: ModelRecovery(
+                missing: PetConfig.instance.modelPath.trim().isNotEmpty,
+                chat: _showInput,
+                choose: () => PetWindow.openSettingsWindow(modelSetup: true),
+                settings: () => PetWindow.openSettingsWindow(),
               ),
             ),
           // 气泡：模型上方
@@ -799,12 +866,33 @@ class _PetHomeState extends State<PetHome> {
           // 输入栏：交互时显示，无操作自动收起（在模型下方，不遮挡模型）
           if (_inputVisible)
             Positioned(
+              bottom: 76,
+              right: 12,
+              child: Badge(
+                isLabelVisible: _hasNewStep,
+                child: FilledButton.tonalIcon(
+                  onPressed: _openSharedStep,
+                  icon: const Icon(Icons.link),
+                  label: const Text('本机跟进'),
+                ),
+              ),
+            ),
+          if (_inputVisible)
+            Positioned(
               left: 0,
               right: 0,
               bottom: 0,
               child: PetInputBar(
                 key: _inputKey,
                 onSend: _ask,
+                spokenText: _bubbleVisible && !_typing ? _bubbleText : '',
+                onVoiceChange: (active) {
+                  if (active) {
+                    _inputHideTimer?.cancel();
+                  } else {
+                    _scheduleInputHide();
+                  }
+                },
                 // Key 缺失时也允许输入，发送后再给出凭据提示。
                 enabled: true,
                 autofocus: true,

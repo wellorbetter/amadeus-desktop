@@ -38,7 +38,7 @@ class PetMemory {
     if (rows.isEmpty) return '（暂无历史对话）';
     final sb = StringBuffer();
     for (final r in rows) {
-      final who = r['role'] == 'user' ? '用户' : '红莉栖';
+      final who = r['role'] == 'user' ? '用户' : '助手';
       var text = (r['content'] as String? ?? '').replaceAll('\n', ' ');
       if (text.length > 120) {
         text = '${text.substring(0, 120)}…'; // 单条消息截断，控制 token
@@ -116,17 +116,8 @@ class PetMemory {
     }
   }
 
-  /// 按当前话题召回相关长期记忆（用于 system prompt）。
-  String relevantMemories(String query, {int limit = 3}) {
-    if (query.isEmpty) return '';
-    final rows = PetDb.instance.searchMemories(query, limit: limit);
-    if (rows.isEmpty) return '';
-    final sb = StringBuffer('长期记忆（可能相关，自然融入，不要直白引用）：\n');
-    for (final r in rows) {
-      sb.writeln('- ${r['content']}');
-    }
-    return sb.toString().trim();
-  }
+  List<Map<String,Object?>> relevantMemories(String query) =>
+    PetDb.instance.searchMemories(query,limit:3);
 
   /// 重要性最高的记忆（主动触发用）。
   Map<String, Object?>? topMemory({int excludeId = -1}) =>

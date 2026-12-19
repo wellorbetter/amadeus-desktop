@@ -19,6 +19,9 @@ class TriggerEngine {
 
   /// 触发主动聊天时回调（参数为给 AI 的提示词）。
   void Function(String prompt)? onProactive;
+  Future<bool> Function(DateTime now, bool returned, int? switches)? onLocalOpportunity;
+  bool Function()? isInteracting;
+  bool Function()? allowContext;
 
   /// 休眠状态变化回调（true=进入休眠，false=唤醒）。
   void Function(bool sleeping)? onSleepChanged;
@@ -198,6 +201,17 @@ class TriggerEngine {
       final maxPerHour = busy ? (cfg.maxPerHour / 2).ceil() : cfg.maxPerHour;
       if (_hourCount >= maxPerHour) return;
 
+      if (isInteracting?.call() == true) return;
+      if (!idleGrowing && !focusLong && !busy && onLocalOpportunity != null) {
+        final handled = await onLocalOpportunity!(now, idleReturned,
+            hasData && cfg.triggerAppSwitchSpike ? tt.switches : null);
+        if (handled) {
+          _lastProactiveAt = now;
+          _hourCount++;
+          return;
+        }
+        if (isInteracting?.call() == true || !cfg.proactiveEnabled) return;
+      }
       final prompt = _evaluate(
         now,
         hourChanged,
@@ -210,8 +224,7 @@ class TriggerEngine {
 
       _lastProactiveAt = now;
       _hourCount++;
-      PetLog.i('trigger: fire hourCount=$_hourCount prompt=${_clip(prompt)}');
-      PetMemory.instance.record('system', '触发主动聊天：$prompt');
+      PetLog.i('trigger: fire hourCount=$_hourCount');
       onProactive?.call(prompt);
     } catch (e) {
       PetLog.e('trigger: tick error: $e');
@@ -279,7 +292,7 @@ class TriggerEngine {
     }
 
     // 4.8) 记忆驱动的关心：聊过的重要事（目标/偏好/事件），过一会儿自然提起
-    if (cfg.triggerMemoryNudge) {
+    if (cfg.triggerMemoryNudge && (allowContext?.call() ?? false)) {
       final mem = PetMemory.instance.topMemory(excludeId: _lastNudgedMemoryId);
       if (mem != null && (mem['importance'] as int? ?? 0) >= 3) {
         _lastNudgedMemoryId = mem['id'] as int? ?? -1;
@@ -305,5 +318,4 @@ class TriggerEngine {
     return null;
   }
 
-  String _clip(String s) => s.length > 60 ? '${s.substring(0, 60)}…' : s;
 }

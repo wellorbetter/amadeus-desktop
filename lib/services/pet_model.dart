@@ -92,6 +92,32 @@ class PetModel {
     return null;
   }
 
+  static List<File> installed({List<String>? roots}) => [
+    for (final path in roots ?? _roots)
+      ..._find(Directory(path), legacySuffix, depth: 6),
+  ];
+
+  static Future<void> validateEntry(String path) async {
+    final entry = File(path);
+    if (!entry.existsSync() || !path.toLowerCase().endsWith(legacySuffix)) {
+      throw ArgumentError('形象不可用，请重新导入');
+    }
+    final data = await _readModelJson(entry);
+    if (_missingReferences(data, entry.parent, entry.path).isNotEmpty) {
+      throw ArgumentError('资源不完整，请重新导入');
+    }
+  }
+
+  static Future<void> switchAppearance(PetConfig config, String path) async {
+    await validateEntry(path);
+    final old = config.modelPath;
+    config.modelPath = path;
+    if (!config.save()) {
+      config.modelPath = old;
+      throw StateError('保存失败，已保留原形象');
+    }
+  }
+
   static List<String> get _roots {
     final exeDir = File(Platform.resolvedExecutable).parent.path;
     final appData =
@@ -155,6 +181,7 @@ class PetModel {
     String sourcePath, {
     String? targetRoot,
     bool persistConfig = true,
+    PetConfig? config,
   }) async {
     final source = File(sourcePath);
     if (!source.existsSync()) throw ArgumentError('找不到模型文件');
@@ -194,8 +221,11 @@ class PetModel {
     }
     final imported = File('${targetDir.path}/${_fileName(source.path)}');
     if (!imported.existsSync()) throw StateError('模型复制后未找到配置文件');
-    PetConfig.instance.modelPath = imported.path;
-    if (persistConfig && !PetConfig.instance.save()) {
+    final settings = config ?? PetConfig.instance;
+    final previous = settings.modelPath;
+    settings.modelPath = imported.path;
+    if (persistConfig && !settings.save()) {
+      settings.modelPath = previous;
       if (!sameDirectory && targetDir.existsSync()) {
         await targetDir.delete(recursive: true);
       }

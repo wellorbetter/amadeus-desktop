@@ -8,6 +8,8 @@ import '../services/pet_config.dart';
 import '../services/pet_db.dart';
 import '../services/pet_logger.dart';
 import '../services/pet_memory.dart';
+import '../services/pet_model.dart';
+import 'model_setup_page.dart';
 
 /// 设置页（独立设置窗口内容，Material3 简洁风格）：
 /// - 三个 Tab：外观 / 对话 / 系统
@@ -174,8 +176,116 @@ class _SettingsPageState extends State<SettingsPage> {
     );
   }
 
+  Future<void> _choosePreset() async {
+    var name = '';
+    var style = cfg.soulText;
+    final choice = await showDialog<String>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('整套预设'),
+        content: SizedBox(width: 410, child: SingleChildScrollView(child: Column(
+          mainAxisSize: MainAxisSize.min, children: [
+            for (final key in cfg.presets.keys)
+              ListTile(title: Text(key), trailing: const Text('应用'),
+                onTap: () => Navigator.pop(context, key)),
+            const Divider(),
+            const Text('保存当前外观。人格留空时沿用人格文件。远端对话会使用姓名及生效的人格文字。'),
+            TextField(decoration: const InputDecoration(labelText: '新名字'), onChanged: (v) => name = v.trim()),
+            TextFormField(initialValue: style, decoration: const InputDecoration(labelText: '说话方式'), maxLines: 4, onChanged: (v) => style = v.trim()),
+          ],
+        ))),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(context), child: const Text('取消')),
+          FilledButton(onPressed: () {
+            if (name.isEmpty || cfg.presets.containsKey(name)) {
+              ScaffoldMessenger.of(this.context).showSnackBar(const SnackBar(content: Text('请填入新的预设名')));
+              return;
+            }
+            Navigator.pop(context, name);
+          }, child: const Text('保存并应用')),
+        ],
+      ),
+    );
+    if (!mounted || choice == null) return;
+    final existing = cfg.presets.containsKey(choice);
+    final path = existing ? cfg.presets[choice]!['model']! : cfg.modelPath;
+    try {
+      if (path.isNotEmpty) await PetModel.validateEntry(path);
+      if (!mounted) return;
+      cfg.presets.putIfAbsent(choice, () => {'model': path, 'style': style, 'file': cfg.soulFile});
+      cfg.applyPreset(choice);
+      setState(() {
+        _modelPathCtrl.text = cfg.modelPath;
+        _soulTextCtrl.text = cfg.soulText;
+        _soulFileCtrl.text = cfg.soulFile;
+      });
+      _notifyPet();
+    } catch (_) {
+      if (!existing) cfg.presets.remove(choice);
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('预设未应用，请检查形象和本机存储。')));
+    }
+  }
+
+  Future<void> _switchAppearance() async {
+    final entries = PetModel.installed();
+    final path = await showDialog<String>(
+      context: context,
+      builder: (context) => SimpleDialog(
+        title: const Text('只换外观'),
+        children: [
+          if (entries.isEmpty)
+            const Padding(padding: EdgeInsets.all(20), child: Text('暂无形象，请先选择模型包导入。')),
+          for (final entry in entries)
+            ListTile(
+              title: Text(entry.parent.uri.pathSegments.where((s) => s.isNotEmpty).last),
+              subtitle: Text(entry.uri.pathSegments.last),
+              trailing: entry.path == cfg.modelPath ? const Icon(Icons.check) : null,
+              onTap: () => Navigator.pop(context, entry.path),
+            ),
+        ],
+      ),
+    );
+    if (!mounted || path == null) return;
+    try {
+      await PetModel.switchAppearance(cfg, path);
+      if (!mounted) return;
+      setState(() => _modelPathCtrl.text = cfg.modelPath);
+      _notifyPet();
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('无法切换，已保留原形象。请检查资源或重新导入。')),
+        );
+      }
+    }
+  }
+
   Widget _buildAppearance() {
     return _list([
+      ListTile(
+        leading: const Icon(Icons.preview_outlined),
+        title: const Text('预览并更换本机模型'),
+        subtitle: Text(cfg.modelPath.isEmpty ? '当前使用自动选择' : cfg.modelPath.split(RegExp(r'[\\/]')).last),
+        trailing: const Icon(Icons.chevron_right),
+        onTap: () async {
+          await Navigator.of(context).push<void>(
+            MaterialPageRoute(builder: (_) => ModelSetupPage(config: cfg)),
+          );
+          if (mounted) setState(() => _modelPathCtrl.text = cfg.modelPath);
+        },
+      ),
+      ListTile(
+        leading: const Icon(Icons.style_outlined),
+        title: const Text('只换外观'),
+        subtitle: const Text('选择已安装的形象，保留名字、人格和对话。'),
+        onTap: _switchAppearance,
+      ),
+      ListTile(
+        leading: const Icon(Icons.badge_outlined),
+        title: Text('整套预设 · ${cfg.assistantName}'),
+        subtitle: const Text('同时切换名字、说话方式和外观，保留记忆和权限。'),
+        onTap: _choosePreset,
+      ),
       _switch('深色模式', '设置窗口使用深色还是浅色主题。', cfg.darkMode, (v) {
         cfg.darkMode = v;
         _commit();
@@ -217,6 +327,15 @@ class _SettingsPageState extends State<SettingsPage> {
         },
         (v) => '${v.round()}px',
       ),
+      SwitchListTile(
+        title: const Text('减少互动动作'),
+        subtitle: const Text('保留聊天与拖动，停用额外的手势和对话动作。'),
+        value: cfg.reduceMotion,
+        onChanged: (value) {
+          setState(() => cfg.reduceMotion = value);
+          _commit();
+        },
+      ),
       _slider('模型透明度', '模型整体透明度。', cfg.modelOpacity, 0.3, 1.0, (v) {
         cfg.modelOpacity = v;
         _commit();
@@ -253,7 +372,7 @@ class _SettingsPageState extends State<SettingsPage> {
 
   Widget _buildChat() {
     return _list([
-      _switch('主动聊天', '关闭后红莉栖不会主动找你。', cfg.proactiveEnabled, (v) {
+      _switch('主动聊天', '关闭后${cfg.assistantName}不会主动找你。', cfg.proactiveEnabled, (v) {
         cfg.proactiveEnabled = v;
         _commit();
       }),
@@ -679,7 +798,7 @@ class _SettingsPageState extends State<SettingsPage> {
       child: ListTile(
         leading: const Icon(Icons.auto_awesome_outlined),
         title: const Text('人格内容'),
-        subtitle: Text('$preview\n影响下一次对话的角色语气，不是 TimeTrace 语料设置。'),
+        subtitle: Text('$preview\n使用远端对话时，当前生效的人格设定文字会随请求发送，模型文件留在本机。'),
         isThreeLine: true,
         trailing: TextButton(
           onPressed: () => Navigator.of(context).push(

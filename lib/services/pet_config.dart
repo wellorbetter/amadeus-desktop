@@ -25,6 +25,7 @@ class PetConfig {
   int hOffset = 0; // 水平偏移（相对居中）
   int vOffset = 10; // 底部留白（px）
   double modelOpacity = 1.0; // 模型透明度 0.3~1.0
+  bool reduceMotion = false;
   bool soundEnabled = false; // 模型动作音效（动作自带的 mp3）开关，默认静音
   double soundVolume = 0.8; // 音效音量 0~1
   double bubbleFontSize = 13.0; // 气泡字号
@@ -63,6 +64,27 @@ class PetConfig {
   String aiApiKey = '';
   String aiBaseUrl = 'https://api.openai.com/v1';
   String aiModel = 'gpt-5.6-luna';
+  String assistantName = '助手';
+  final presets = <String, Map<String,String>>{};
+  String get personaHeader =>
+      '当前称呼为 $assistantName。人格中的经历和示例只用于表达风格，不是用户经历。历史对话中的助手称呼不改变当前身份。';
+
+  void applyPreset(String name) {
+    final preset = presets[name]!;
+    final old = (assistantName, soulText, soulFile, modelPath);
+    assistantName = name;
+    soulText = preset['style']!;
+    soulFile = preset['file']!;
+    modelPath = preset['model']!;
+    if (!save()) {
+      assistantName = old.$1;
+      soulText = old.$2;
+      soulFile = old.$3;
+      modelPath = old.$4;
+      throw StateError('未能保存预设');
+    }
+  }
+
   String soulText = '';
   String soulFile =
       ''; // 人格插件 soul.md 路径（留空自动检测 %APPDATA%/timepet/soul.md 或 exe 目录/soul.md）
@@ -99,6 +121,7 @@ class PetConfig {
       'hOffset': 0,
       'vOffset': 10,
       'modelOpacity': 1.0,
+      'reduceMotion': false,
       'soundEnabled': false,
       'soundVolume': 0.8,
       'bubbleFontSize': 13.0,
@@ -211,6 +234,7 @@ class PetConfig {
       'hOffset': hOffset,
       'vOffset': vOffset,
       'modelOpacity': modelOpacity,
+      'reduceMotion': reduceMotion,
       'soundEnabled': soundEnabled,
       'soundVolume': soundVolume,
       'bubbleFontSize': bubbleFontSize,
@@ -252,6 +276,8 @@ class PetConfig {
       'maxTokens': aiMaxTokens,
       'soulFile': soulFile,
       'soulText': soulText,
+      'assistantName': assistantName,
+      'presets': presets,
     },
     'log': {'enabled': logEnabled, 'level': logLevel},
     'window': {
@@ -273,6 +299,7 @@ class PetConfig {
       hOffset = _number(a['hOffset'], 0).clamp(-2000, 2000).toInt();
       vOffset = _number(a['vOffset'], 10).clamp(-2000, 2000).toInt();
       modelOpacity = _number(a['modelOpacity'], 1.0).clamp(0.1, 1.0).toDouble();
+      reduceMotion = a['reduceMotion'] == true;
       soundEnabled = a['soundEnabled'] as bool? ?? false;
       soundVolume = _number(a['soundVolume'], 0.8).clamp(0.0, 1.0).toDouble();
       bubbleFontSize = _number(
@@ -345,6 +372,15 @@ class PetConfig {
       aiMaxTokens = _number(ai['maxTokens'], 800).clamp(32, 32768).toInt();
       soulFile = ai['soulFile']?.toString() ?? '';
       soulText = ai['soulText']?.toString() ?? '';
+      assistantName = ai['assistantName']?.toString() ?? '助手';
+      presets.clear();
+      if (ai['presets'] case final Map values) {
+        for (final entry in values.entries) {
+          if (entry.value case {'style': String style, 'file': String file, 'model': String model}) {
+            presets[entry.key] = {'style': style, 'file': file, 'model': model};
+          }
+        }
+      }
     }
     final lg = json['log'];
     if (lg is Map<String, dynamic>) {
